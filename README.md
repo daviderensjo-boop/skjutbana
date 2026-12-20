@@ -1,0 +1,173 @@
+# Digital skjutbana inomhus
+
+En projektor visar en måltavla på en duk. En webbkamera tittar på duken. När du
+trycker av blinkar laserpistolens röda laser (650 nm) i ungefär 60 ms. Programmet
+hittar blixten i kamerabilden, räknar om kamerans koordinater till målets
+(kalibreringen) och ritar ut träffen med poäng.
+
+Programmet är skrivet i Python och fungerar på Raspberry Pi 4/5 (med Raspberry Pi OS
+och skrivbord) och på Windows.
+
+## Filer
+
+| Fil | Innehåll |
+|---|---|
+| `skjutbana.py` | Huvudprogrammet: fönster, knappar och reglage. **Det här startar du.** |
+| `installningar.py` | Alla inställningar (kamera, startvärden för detektorn, målfönstret) |
+| `kamera.py` | Läser kameran i en egen tråd så att ingen blixt missas |
+| `detektor.py` | Hittar de korta röda blixtarna |
+| `kalibrering.py` | Perspektivtransform från kamerabild till mål |
+| `maltavla.py` | Ritar tavlan och räknar poäng |
+| `utseende.py` | Färger, typsnitt och knappar i kontrollfönstret |
+| `sjalvtest.py` | Testar allt utom kameran och fönstren |
+| `kalibrering.json` | Skapas när du har kalibrerat |
+
+## Installation
+
+### Windows (för att testa med laptopens kamera)
+
+Öppna PowerShell i mappen `skjutbana` och kör:
+
+```
+py -m pip install -r requirements.txt
+```
+
+### Raspberry Pi
+
+Öppna en terminal på Pi:n och kör:
+
+```
+sudo apt update
+sudo apt install python3-opencv python3-numpy python3-pil python3-pil.imagetk python3-tk v4l-utils
+```
+
+Kopiera sedan mappen `skjutbana` till Pi:n, till exempel till `/home/<ditt-användarnamn>/skjutbana`,
+med ett USB-minne.
+
+## Starta
+
+| | |
+|---|---|
+| Windows | `py skjutbana.py` |
+| Raspberry Pi | `python3 skjutbana.py` (i en terminal på Pi:ns skrivbord, eftersom programmet öppnar fönster) |
+
+Två fönster öppnas:
+
+- **Skjutbana – mål**: måltavlan som projektorn ska visa.
+- **Skjutbana – kontroll**: kamerabilden, resultatet, val av mål och knappar. Reglagen för detektorn öppnar du med *Justera detektorn …* under signalmätaren.
+
+## Testa steg för steg
+
+### 1. Självtest (ingen kamera behövs)
+
+```
+py sjalvtest.py          (Windows)
+python3 sjalvtest.py     (Raspberry Pi)
+```
+
+Det ska sluta med `Allt fungerar!`. Då är installationen rätt.
+
+### 2. Testskott med musen
+
+Starta programmet och klicka någonstans på måltavlan. Varje klick räknas som ett skott:
+du ser en markering, poängen och totalsumman. Tryck **Nollställ** (eller R) för att
+börja om.
+
+### 3. Laserpistolen och laptopens kamera
+
+1. Tejpa upp ett A4-papper på en vägg 1–3 meter framför laptopen, så att det syns i
+   kamerabilden.
+2. Tryck **Kalibrera** och klicka på papperets fyra hörn i kamerabilden, i ordningen
+   *övre vänstra, övre högra, nedre högra, nedre vänstra*. Nu motsvarar papperet hela
+   målfönstret: mitten av papperet är mitten av tavlan.
+3. Skjut på papperet. Träffen ska dyka upp på motsvarande ställe på måltavlan, och en
+   gul ring visas i kamerabilden.
+4. Om inget händer när du skjuter: titta på **Topp (3 s)** i kontrollfönstret direkt
+   efter skottet. Sätt **Tröskel** till ungefär hälften av det värdet. Om det blir
+   falska träffar höjer du tröskeln i stället. Med rutan **Visa detektorbild** ikryssad
+   ser du vad detektorn ser: rött betyder "räknas som laser".
+
+Träffar räknas bara inom den gröna ramen i kamerabilden (den kalibrerade ytan).
+
+### 4. Med projektor och webbkamera
+
+1. Koppla in projektorn som en extra skärm och USB-webbkameran. Ställ kameran nära
+   projektorn så att den ser hela den projicerade bilden med så liten vinkel som möjligt.
+2. Dra målfönstret till projektorskärmen och tryck **F11** (helskärm).
+3. Tryck **Kalibrera**. Projektorn visar då en vit ram med hörnnummer. Klicka på ramens
+   yttre hörn i kamerabilden, i ordningen 1–4.
+4. Ställ in kamerans exponering (se nästa avsnitt), provskjut och justera tröskeln.
+
+Om webbkameran inte hittas när laptopens egen kamera också finns: ändra `KAMERA_INDEX`
+till `1` i `installningar.py`.
+
+## Ställ in kameran (viktigt för säker detektering)
+
+Med automatisk exponering blir projektorbilden ljus i kameran, och laserpricken kan
+drunkna i det vita. Sänk exponeringen så att målet ser ganska mörkt ut i kamerabilden
+medan laserpricken fortfarande lyser starkt. Stäng gärna av automatisk vitbalans.
+
+- **Windows**: knappen **Kamerainställningar** öppnar kamerans egen dialog. Inbyggda
+  laptopkameror har ofta få inställningar, men det räcker för att testa.
+- **Raspberry Pi**: kör kommandona i en terminal medan programmet är igång, så ser du
+  resultatet direkt i kamerabilden:
+
+  ```
+  v4l2-ctl -d /dev/video0 --list-ctrls
+  v4l2-ctl -d /dev/video0 -c auto_exposure=1 -c exposure_time_absolute=100
+  ```
+
+  Det första kommandot visar vad kameran kan ställa in. `auto_exposure=1` betyder manuell
+  exponering, och `exposure_time_absolute` räknas i enheter om 0,1 ms. Prova värden
+  mellan 20 och 300. Vissa äldre kameror använder namnen `exposure_auto` och
+  `exposure_absolute` i stället. Inställningen nollställs när kameran kopplas ur.
+
+## Reglage och inställningar
+
+| Reglage | Vad det gör |
+|---|---|
+| Tröskel | Hur mycket rödare än bakgrunden en pixel måste bli. Lägre = känsligare. |
+| Minsta ljusstyrka | Pixelns röda kanal måste vara minst så här ljus. Filtrerar bort svaga röda saker. |
+| Spärrtid | Efter ett skott räknas inga nya skott under så här lång tid. Skyddar mot dubbelräkning. |
+
+Reglagens värden sparas inte. När du har hittat bra värden skriver du in dem i
+`installningar.py` (`TROSKEL`, `MINSTA_LJUS`, `SPARRTID_MS`). Där finns också
+kameraupplösning, kameranummer med mera.
+
+## Tangenter
+
+| Tangent | Funktion |
+|---|---|
+| R | Nollställ |
+| K | Kalibrera (tryck igen för att avbryta) |
+| F11 | Helskärm för målfönstret av/på |
+| Esc | Avbryt kalibreringen / lämna helskärm |
+
+## Så fungerar detekteringen
+
+1. Varje kamerabild görs om till en "rödhetsbild": röd kanal minus medelvärdet av
+   grön och blå. Vitt och grått ger nästan ingen rödhet. Därför ritar programmet
+   aldrig något rött, orange eller gult på målet.
+2. En bakgrundsbild uppdateras långsamt hela tiden. Laserblixten syns som en
+   plötslig ökning av rödheten jämfört med den.
+3. Pixlar som är tillräckligt mycket rödare (tröskeln) och tillräckligt ljusa räknas
+   som laser. Mitten av den största fläcken blir träffpunkten.
+4. Blixten syns i 2–3 kamerabilder. Ett nytt skott räknas först när blixten har
+   slocknat och spärrtiden har gått.
+5. Om en stor del av bilden plötsligt blir röd (en lampa tänds, någon går förbi i röd
+   tröja) räknas det inte som skott. Bakgrunden lärs in på nytt.
+
+## Felsökning
+
+| Problem | Prova |
+|---|---|
+| "Hittade ingen kamera" | Stäng andra program som använder kameran (Teams, Zoom, Kamera-appen). Ändra `KAMERA_INDEX`. |
+| Inga träffar | Titta på Topp-värdet när du skjuter och sänk tröskeln. Sänk kamerans exponering. Kontrollera att du träffar inom den gröna ramen. |
+| Falska träffar | Höj tröskeln eller minsta ljusstyrka. Ta bort röda lampor och föremål ur kamerabilden. DLP-projektorer kan ge färgflimmer i kameran: höj då tröskeln. |
+| Ett skott räknas två gånger | Öka spärrtiden. |
+| Träffen hamnar fel | Kalibrera om, med målfönstret i helskärm. Kameran får inte flyttas efter kalibreringen. |
+| Låg bildfrekvens på Pi:n (under 25 bilder/s) | Öka `FORHANDSVISNING_MS` till 100 i `installningar.py` och stäng andra program. |
+| Helskärm hamnar på fel skärm | Dra målfönstret till projektorskärmen först och tryck sedan F11. |
+
+Raspberry Pi:s egen kameramodul (med bandkabel) stöds inte i den här versionen. Använd
+en USB-webbkamera.

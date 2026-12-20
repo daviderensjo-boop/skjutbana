@@ -1,0 +1,514 @@
+"""
+Digital skjutbana inomhus – huvudprogram.
+
+Starta:
+    Windows:       python skjutbana.py
+    Raspberry Pi:  python3 skjutbana.py
+
+Två fönster öppnas:
+  * "Skjutbana – mål"       Måltavlan. Dra fönstret till projektorn och tryck F11.
+  * "Skjutbana – kontroll"  Kamerabild, knappar, reglage och resultat.
+
+Tangenter (fungerar i båda fönstren):
+    R    nollställ        K    kalibrera (tryck igen för att avbryta)
+    M    byt mål
+    F11  helskärm         Esc  avbryt kalibrering / lämna helskärm
+
+Filer:
+    installningar.py  alla inställningar
+    kamera.py         läser kameran i en egen tråd
+    detektor.py       hittar laserblixtarna
+    kalibrering.py    perspektivtransform kamera -> mål
+    maltavla.py       håller reda på träffar och ritar resultatet
+    malen.py          måltyperna (precisionstavla, figurmål, fallplåtar …)
+    utseende.py       färger, typsnitt och knappar i kontrollfönstret
+"""
+
+import os
+import queue
+import sys
+import time
+import tkinter as tk
+from tkinter import messagebox
+
+import cv2
+from PIL import Image, ImageTk
+
+import installningar as inst
+from detektor import Traffdetektor
+from kalibrering import HORN_NAMN, Kalibrering, ar_giltiga_horn
+from kamera import Kameratrad, forsta_bilden, oppna_kamera
+from maltavla import ALLA_MAL, BAKGRUND, Maltavla
+import utseende as ui
+
+MAPP = os.path.dirname(os.path.abspath(__file__))
+KALIBRERINGSFIL = os.path.join(MAPP, inst.KALIBRERINGSFIL)
+
+
+# Hjälptexter som visas när musen hålls över reglagen
+HJALP_TROSKEL = (
+    "Hur mycket RÖDARE än vanligt en punkt måste bli för att räknas som skott.\n\n"
+    "Programmet minns hur rödaktig varje del av bilden brukar vara. När lasern "
+    "blixtrar blir punkten plötsligt mycket rödare – det är röd-signalen i stapeln.\n\n"
+    "För lågt: brus, skuggor eller röda kläder ger falska skott.\n"
+    "För högt: svaga träffar missas.\n\n"
+    "Tips: skjut några skott, titta på Topp under stapeln och ställ tröskeln en bit "
+    "under. Topp 140 → tröskel 60–80.")
+HJALP_LJUS = (
+    "Hur STARK den röda färgen i punkten måste vara (0–255).\n\n"
+    "Tröskeln mäter bara hur mycket rödare punkten blev. Den här spärren kräver "
+    "dessutom att punkten verkligen lyser, som en laser gör.\n\n"
+    "För lågt: svaga röda saker (hud, en röd lampa) kan räknas som skott.\n"
+    "För högt: skott missas om kameran är mörkt inställd.\n\n"
+    "Oftast kan du lämna den på 120. Sänk den om stapeln blir grön men inget "
+    "skott registreras.")
+HJALP_SPARR = (
+    "Hur länge efter ett skott inga nya skott räknas.\n\n"
+    "Laserblixten lyser ca 60 ms och syns därför i 2–3 kamerabilder i rad. "
+    "Spärren gör att ett skott inte räknas flera gånger.\n\n"
+    "För lågt: ett skott kan ibland räknas dubbelt.\n"
+    "För högt: snabba dubbelskott missas. 250 ms = upp till 4 skott per sekund.")
+HJALP_DETEKTORBILD = (
+    "Visar det programmet \"ser\" i stället för den vanliga kamerabilden.\n\n"
+    "Ljusare = punkten har blivit rödare än vanligt.\n"
+    "Rött = punkten klarar både tröskel och ljusstyrka och räknas som laser.\n\n"
+    "Bra för att se varför skott missas eller varför det blir falska skott.")
+
+
+class Skjutbana:
+    def __init__(self, rot, kamera, bild):
+        self.rot = rot
+        self.kamera = kamera
+
+        hojd, bredd = bild.shape[:2]
+        # Kamerabilden skalas ner så att hela fönstret får plats på skärmen
+        ledig_hojd = rot.winfo_screenheight() - 400
+        self.skala = min(1.0, inst.FORHANDSVISNING_MAX_BREDD / bredd, max(0.4, ledig_hojd / hojd))
+
+        self.kalibrering = Kalibrering(bredd, hojd)
+        self.kalibrering.ladda(KALIBRERINGSFIL)
+        self.detektor = Traffdetektor()
+        self.detektor.omrade = self.kalibrering.omrade_mask()
+
+        self.klickade_horn = None   # under kalibrering: lista med klickade hörn
+        self.senaste_traff = None   # (x, y, tid) i kamerapixlar, markeras i kamerabilden
+        self.helskarm = False
+        self.visad_bild = -1        # numret på kamerabilden som visas just nu
+        self.kamerafel = False
+        self.after_id = None
+
+        self.bygg_kontrollfonster(bredd, hojd)
+        self.bygg_malfonster()
+
+        # Tangenter som fungerar i alla fönster
+        for tangent in ("<Key-r>", "<Key-R>"):
+            rot.bind_all(tangent, lambda e: self.nollstall())
+        for tangent in ("<Key-k>", "<Key-K>"):
+            rot.bind_all(tangent, lambda e: self.vaxla_kalibrering())
+        for tangent in ("<Key-m>", "<Key-M>"):
+            rot.bind_all(tangent, lambda e: self.byt_mal())
+        rot.bind_all("<F11>", lambda e: self.vaxla_helskarm())
+        rot.bind_all("<Escape>", lambda e: self.escape())
+
+        self.visa_status()
+        self.uppdatera_resultat()
+
+        # Starta kameratråden (läser och analyserar varje kamerabild)
+        self.kameratrad = Kameratrad(kamera, self.detektor)
+        self.kameratrad.start()
+        self.uppdatera()
+
+    # ------------------------------------------------------------------
+    # Fönster
+    # ------------------------------------------------------------------
+    def bygg_kontrollfonster(self, bredd, hojd):
+        rot = self.rot
+        rot.title("Skjutbana – kontroll")
+        rot.configure(bg=ui.BG)
+        rot.protocol("WM_DELETE_WINDOW", self.avsluta)
+
+        # Överst: titel och statusbricka
+        topp = tk.Frame(rot, bg=ui.BG)
+        topp.pack(fill="x", padx=16, pady=(14, 4))
+        tk.Label(topp, text="◎  Skjutbana", bg=ui.BG, fg=ui.TEXT,
+                 font=ui.typsnitt(17, "bold")).pack(side="left")
+        self.bricka = tk.Label(topp, font=ui.typsnitt(10, "bold"), padx=12, pady=4)
+        self.bricka.pack(side="right")
+
+        innehall = tk.Frame(rot, bg=ui.BG)
+        innehall.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+
+        # Vänster: kamerabild + statustext
+        vanster = tk.Frame(innehall, bg=ui.BG)
+        vanster.pack(side="left", fill="y", anchor="n")
+        kamerakort = ui.kort(vanster, "Kamera", fill="x", padx=6, pady=6)
+        vy_bredd, vy_hojd = int(bredd * self.skala), int(hojd * self.skala)
+        self.kameravy = tk.Canvas(kamerakort, width=vy_bredd, height=vy_hojd, bg="black",
+                                  highlightthickness=0, cursor="crosshair")
+        self.kameravy.pack()
+        self.kamerabild_id = self.kameravy.create_image(0, 0, anchor="nw")
+        self.kameravy.bind("<Button-1>", self.klick_i_kamerabild)
+        self.status = tk.Label(kamerakort, anchor="w", justify="left", wraplength=vy_bredd,
+                               bg=ui.KORT, fg=ui.TEXT_SVAG, font=ui.typsnitt(10))
+        self.status.pack(fill="x", pady=(10, 0))
+
+        # Detektorn: signalmätare och (dolda) reglage
+        detkort = ui.kort(vanster, "Laserdetektor", fill="x", padx=6, pady=6)
+        self.matare = tk.Canvas(detkort, width=vy_bredd, height=16, bg=ui.FALT,
+                                highlightthickness=0)
+        self.matare.pack(fill="x")
+        self.signalinfo = tk.Label(detkort, anchor="w", bg=ui.KORT, fg=ui.TEXT_SVAG,
+                                   font=(ui.MONO, 9))
+        self.signalinfo.pack(fill="x", pady=(4, 0))
+
+        self.reglage_knapp = tk.Label(detkort, text="⚙  Justera detektorn …", bg=ui.KORT,
+                                      fg=ui.INFO, cursor="hand2", font=ui.typsnitt(10))
+        self.reglage_knapp.pack(anchor="w", pady=(6, 0))
+        self.reglage_knapp.bind("<Button-1>", lambda e: self.vaxla_reglage())
+
+        # Reglagen ligger i ett eget litet fönster som döljs tills det behövs
+        self.reglagefonster = tk.Toplevel(rot, bg=ui.KORT)
+        self.reglagefonster.title("Detektorinställningar")
+        self.reglagefonster.resizable(False, False)
+        self.reglagefonster.withdraw()
+        self.reglagefonster.protocol("WM_DELETE_WINDOW", self.vaxla_reglage)
+        ram = tk.Frame(self.reglagefonster, bg=ui.KORT, width=340)
+        ram.pack(fill="both", expand=True, padx=16, pady=14)
+        tk.Label(ram, text="DETEKTORINSTÄLLNINGAR", bg=ui.KORT, fg=ui.TEXT_SVAG,
+                 font=ui.typsnitt(9, "bold")).pack(anchor="w")
+        self.troskel = ui.reglage(ram, "Tröskel (röd-signal)", 1, 255, inst.TROSKEL,
+                                  hjalp=HJALP_TROSKEL)
+        self.ljus = ui.reglage(ram, "Minsta ljusstyrka", 0, 255, inst.MINSTA_LJUS,
+                               hjalp=HJALP_LJUS)
+        self.sparr = ui.reglage(ram, "Spärrtid mot dubbelräkning (ms)", 0, 1000,
+                                inst.SPARRTID_MS, steg=10, hjalp=HJALP_SPARR)
+        self.visa_detektor = tk.BooleanVar(value=False)
+        ruta = tk.Checkbutton(ram, text="Visa detektorbild i kameravyn",
+                       variable=self.visa_detektor, bg=ui.KORT, fg=ui.TEXT,
+                       activebackground=ui.KORT, activeforeground=ui.TEXT,
+                       selectcolor=ui.FALT, highlightthickness=0, bd=0,
+                       font=ui.typsnitt(10))
+        ruta.pack(anchor="w", pady=(10, 0))
+        ui.Hjalptext([ruta], HJALP_DETEKTORBILD)
+        tk.Label(ram, text="Håll musen över ett reglage för att se vad det gör.\n"
+                           "Startvärdena ändras i installningar.py.",
+                 bg=ui.KORT, fg=ui.TEXT_SVAG, justify="left",
+                 font=ui.typsnitt(9)).pack(anchor="w", pady=(10, 0))
+        ui.Knapp(ram, "Stäng", self.vaxla_reglage).pack(fill="x", pady=(12, 0))
+
+        # Höger: resultat, mål och knappar
+        hoger = tk.Frame(innehall, bg=ui.BG, width=320)
+        hoger.pack(side="left", fill="both", expand=True, anchor="n")
+
+        res = ui.kort(hoger, "Resultat", fill="x", padx=6, pady=6)
+        self.resultat = tk.Label(res, bg=ui.KORT, fg=ui.TEXT, font=ui.typsnitt(38, "bold"))
+        self.resultat.pack(anchor="w")
+        self.skottinfo = tk.Label(res, bg=ui.KORT, fg=ui.TEXT_SVAG, font=ui.typsnitt(11))
+        self.skottinfo.pack(anchor="w")
+        self.skottrad = tk.Frame(res, bg=ui.KORT)
+        self.skottrad.pack(anchor="w", pady=(10, 0))
+
+        malkort = ui.kort(hoger, "Mål", fill="x", padx=6, pady=6)
+        self.malknappar = []
+        rutnat = tk.Frame(malkort, bg=ui.KORT)
+        rutnat.pack(fill="x")
+        rutnat.columnconfigure((0, 1), weight=1, uniform="mal")
+        for nr, mal in enumerate(ALLA_MAL):
+            k = ui.Knapp(rutnat, mal.namn, lambda nr=nr: self.valj_mal(nr))
+            k.grid(row=nr // 2, column=nr % 2, sticky="ew", padx=2, pady=2)
+            self.malknappar.append(k)
+        tk.Label(malkort, text="M  byter till nästa mål", bg=ui.KORT, fg=ui.TEXT_SVAG,
+                 font=ui.typsnitt(9)).pack(anchor="w", pady=(4, 0))
+
+        styr = ui.kort(hoger, "Styrning", fill="x", padx=6, pady=6)
+        ui.Knapp(styr, "Nollställ", self.nollstall, stil="primar",
+                 tangent="R").pack(fill="x", pady=2)
+        self.kalibrera_knapp = ui.Knapp(styr, "Kalibrera", self.vaxla_kalibrering, tangent="K")
+        self.kalibrera_knapp.pack(fill="x", pady=2)
+        ui.Knapp(styr, "Helskärm på målet", self.vaxla_helskarm,
+                 tangent="F11").pack(fill="x", pady=2)
+        ui.Knapp(styr, "Kamerainställningar", self.kamerainstallningar).pack(fill="x", pady=2)
+
+    def vaxla_reglage(self):
+        f = self.reglagefonster
+        if f.state() == "withdrawn":
+            k = self.reglage_knapp
+            f.geometry(f"+{k.winfo_rootx()}+{max(0, k.winfo_rooty() - 330)}")
+            f.deiconify()
+            f.lift()
+        else:
+            f.withdraw()
+
+    def bygg_malfonster(self):
+        self.malfonster = tk.Toplevel(self.rot)
+        self.malfonster.title("Skjutbana – mål")
+        self.malfonster.geometry(inst.MALFONSTER_STORLEK)
+        self.malfonster.configure(bg=BAKGRUND)
+        self.malfonster.protocol("WM_DELETE_WINDOW", self.avsluta)
+
+        canvas = tk.Canvas(self.malfonster, bg=BAKGRUND, highlightthickness=0)
+        canvas.pack(fill="both", expand=True)
+        self.tavla = Maltavla(canvas)
+        # Rita om när fönstret ändrar storlek (t.ex. vid helskärm)
+        canvas.bind("<Configure>", lambda e: self.tavla.rita())
+        if inst.MUSKLICK_SKJUTER:
+            canvas.bind("<Button-1>", self.klick_pa_mal)
+        if inst.STARTA_I_HELSKARM:
+            self.malfonster.after(500, self.vaxla_helskarm)
+
+    # ------------------------------------------------------------------
+    # Fönstrens loop: hämtar skott från kameratråden och uppdaterar visningen
+    # ------------------------------------------------------------------
+    def uppdatera(self):
+        nu = time.monotonic()
+
+        # Hämta reglagens värden till detektorn
+        d = self.detektor
+        d.troskel = self.troskel.get()
+        d.minsta_ljus = self.ljus.get()
+        d.sparrtid = self.sparr.get() / 1000
+
+        # Skott som kameratråden har hittat sedan förra varvet
+        while True:
+            try:
+                x, y, tid = self.kameratrad.skott.get_nowait()
+            except queue.Empty:
+                break
+            u, v = self.kalibrering.kamera_till_mal(x, y)
+            self.senaste_traff = (x, y, tid)
+            self.registrera_skott(u, v)
+
+        # Kamerabilden (bara om en ny bild har kommit)
+        if not self.kameratrad.kamera_ok:
+            if not self.kamerafel:
+                self.status.config(text="Ingen bild från kameran – är den urkopplad eller "
+                                        "upptagen?", fg=ui.FARA)
+                self.satt_bricka("KAMERAFEL", ui.FARA)
+            self.kamerafel = True
+        elif self.kamerafel:
+            self.kamerafel = False
+            self.visa_status()
+        bild = self.kameratrad.senaste_bild
+        if bild is not None and self.kameratrad.bildnummer != self.visad_bild:
+            self.visad_bild = self.kameratrad.bildnummer
+            self.visa_kamerabild(bild, nu)
+
+        self.uppdatera_signalinfo()
+        self.after_id = self.rot.after(inst.FORHANDSVISNING_MS, self.uppdatera)
+
+    def registrera_skott(self, u, v):
+        """Lägger till en träff i målkoordinater (0–1) och uppdaterar resultatet."""
+        if not (-0.02 <= u <= 1.02 and -0.02 <= v <= 1.02):
+            return   # utanför målytan
+        poang = self.tavla.lagg_till_traff(min(max(u, 0), 1), min(max(v, 0), 1))
+        print(f"Skott {len(self.tavla.traffar)}: {poang} poäng  (totalt {self.tavla.summa()})")
+        self.uppdatera_resultat()
+
+    # ------------------------------------------------------------------
+    # Visning i kontrollfönstret
+    # ------------------------------------------------------------------
+    def visa_kamerabild(self, bild, nu):
+        d = self.detektor
+        skillnad, mask = d.skillnad, d.mask
+        if self.visa_detektor.get() and skillnad is not None and mask is not None:
+            # Detektorbild: ljusare = rödare än bakgrunden, rött = räknas som laser
+            vy = cv2.cvtColor(cv2.convertScaleAbs(skillnad, alpha=3), cv2.COLOR_GRAY2BGR)
+            vy[mask > 0] = (0, 0, 255)
+        else:
+            vy = bild.copy()
+
+        gul = (0, 255, 255)   # färger anges i BGR-ordning i OpenCV
+        if self.klickade_horn is None:
+            # Grön kontur = målytan som träffar letas inom
+            cv2.polylines(vy, [self.kalibrering.horn.astype("int32")], True, (0, 255, 0), 1)
+        else:
+            for i, (x, y) in enumerate(self.klickade_horn):
+                cv2.circle(vy, (int(x), int(y)), 5, gul, -1)
+                cv2.putText(vy, str(i + 1), (int(x) + 8, int(y) - 8),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, gul, 2)
+
+        # Ring runt senaste träffen i en och en halv sekund
+        if self.senaste_traff and nu - self.senaste_traff[2] < 1.5:
+            x, y, _ = self.senaste_traff
+            cv2.circle(vy, (int(x), int(y)), 14, gul, 2)
+
+        if self.skala != 1.0:
+            vy = cv2.resize(vy, None, fx=self.skala, fy=self.skala)
+        rgb = cv2.cvtColor(vy, cv2.COLOR_BGR2RGB)
+        # Referensen måste sparas, annars slänger Python bilden innan den visas
+        self.foto = ImageTk.PhotoImage(Image.fromarray(rgb))
+        self.kameravy.itemconfig(self.kamerabild_id, image=self.foto)
+
+    def uppdatera_signalinfo(self):
+        k, d = self.kameratrad, self.detektor
+        m = self.matare
+        bredd = max(1, m.winfo_width())
+        hojd = int(m["height"])
+        m.delete("all")
+        signal_x = bredd * min(d.signal, 255) / 255
+        farg = ui.ACCENT if d.signal >= d.troskel else ui.INFO
+        m.create_rectangle(0, 0, signal_x, hojd, fill=farg, width=0)
+        topp_x = bredd * min(k.topp, 255) / 255
+        m.create_line(topp_x, 0, topp_x, hojd, fill=ui.VARNING, width=2)
+        troskel_x = bredd * d.troskel / 255
+        m.create_line(troskel_x, 0, troskel_x, hojd, fill=ui.TEXT, width=2, dash=(3, 2))
+        self.signalinfo.config(text=f"Signal {d.signal:3d}   Topp {k.topp:3d}   "
+                                    f"Tröskel {d.troskel:3d}   Kamera {k.fps:4.1f} bilder/s")
+
+    def uppdatera_resultat(self):
+        traffar = self.tavla.traffar
+        senaste = traffar[-1][2] if traffar else "–"
+        self.resultat.config(text=str(self.tavla.summa()))
+        self.skottinfo.config(text=f"{self.tavla.mal.namn}   ·   {len(traffar)} skott   ·   "
+                                   f"senaste {senaste}")
+        # De senaste skotten som små brickor
+        for barn in self.skottrad.winfo_children():
+            barn.destroy()
+        visa = traffar[-8:]
+        for i, (_, _, poang) in enumerate(visa):
+            senast = i == len(visa) - 1
+            tk.Label(self.skottrad, text=str(poang), width=3, pady=3,
+                     bg=ui.ACCENT if senast else ui.FALT,
+                     fg="#06140b" if senast else ui.TEXT,
+                     font=ui.typsnitt(10, "bold")).pack(side="left", padx=(0, 4))
+        for nr, k in enumerate(self.malknappar):
+            k.satt(stil="vald" if nr == self.tavla.mal_nr else "vanlig")
+
+    def visa_status(self, extra=""):
+        if self.klickade_horn is not None:
+            nr = len(self.klickade_horn)
+            text = (f"Klicka på målytans {HORN_NAMN[nr]} hörn i kamerabilden "
+                    f"({nr + 1} av 4). Målfönstret ska visas i helskärm på projektorn. "
+                    "Esc avbryter.")
+            self.satt_bricka("KALIBRERAR", ui.VARNING)
+            self.kalibrera_knapp.satt("Avbryt kalibrering", "fara")
+        else:
+            self.kalibrera_knapp.satt("Kalibrera", "vanlig")
+            if self.kalibrering.ar_kalibrerad:
+                text = "Kalibrerad. Skjut mot målet!"
+                self.satt_bricka("● REDO", ui.ACCENT)
+            else:
+                text = ("Inte kalibrerad – hela kamerabilden räknas som målyta. "
+                        "Tryck Kalibrera när kamera och projektor är på plats.")
+                self.satt_bricka("INTE KALIBRERAD", ui.INFO)
+        if inst.MUSKLICK_SKJUTER and self.klickade_horn is None:
+            text += "  Musklick på måltavlan = testskott."
+        self.status.config(text=(extra + "\n" + text) if extra else text,
+                           fg=ui.TEXT if extra else ui.TEXT_SVAG)
+
+    def satt_bricka(self, text, farg):
+        self.bricka.config(text=text, fg=farg, bg=ui.KORT)
+
+    # ------------------------------------------------------------------
+    # Knappar och klick
+    # ------------------------------------------------------------------
+    def nollstall(self):
+        self.tavla.nollstall()
+        self.senaste_traff = None
+        self.uppdatera_resultat()
+        print("Nollställt.")
+
+    def byt_mal(self):
+        self.valj_mal((self.tavla.mal_nr + 1) % len(ALLA_MAL))
+
+    def valj_mal(self, nr):
+        if self.klickade_horn is not None:
+            return   # inte under kalibrering
+        self.tavla.valj_mal(nr)
+        self.senaste_traff = None
+        self.uppdatera_resultat()
+        print(f"Mål: {self.tavla.mal.namn}")
+
+    def vaxla_kalibrering(self):
+        if self.klickade_horn is None:
+            self.klickade_horn = []
+            self.kameratrad.detektera = False   # inga skott under kalibrering
+            self.tavla.kalibrering_steg = 0
+            self.tavla.rita()
+            self.visa_status()
+        else:
+            self.avsluta_kalibrering()
+
+    def avsluta_kalibrering(self, extra=""):
+        self.klickade_horn = None
+        self.tavla.kalibrering_steg = None
+        self.tavla.rita()
+        self.detektor.nollstall_bakgrund()   # målbilden har ändrats, lär om bakgrunden
+        self.kameratrad.detektera = True
+        self.visa_status(extra)
+
+    def klick_i_kamerabild(self, event):
+        if self.klickade_horn is None:
+            return
+        # Räkna om från förhandsvisningens pixlar till kamerans pixlar
+        self.klickade_horn.append((event.x / self.skala, event.y / self.skala))
+        if len(self.klickade_horn) < 4:
+            self.tavla.kalibrering_steg = len(self.klickade_horn)
+            self.tavla.rita()
+            self.visa_status()
+            return
+
+        # Alla fyra hörn klickade: kontrollera, räkna ut transformen och spara
+        if not ar_giltiga_horn(self.klickade_horn):
+            self.klickade_horn = []
+            self.tavla.kalibrering_steg = 0
+            self.tavla.rita()
+            self.visa_status("Hörnen blev fel – klicka i ordningen övre vänstra, övre högra, "
+                             "nedre högra, nedre vänstra. Försök igen.")
+            return
+        self.kalibrering.satt_horn(self.klickade_horn)
+        self.kalibrering.ar_kalibrerad = True
+        self.kalibrering.spara(KALIBRERINGSFIL)
+        self.detektor.omrade = self.kalibrering.omrade_mask()
+        self.avsluta_kalibrering("Kalibreringen är sparad.")
+
+    def klick_pa_mal(self, event):
+        """Musklick på måltavlan = simulerat skott (för test utan laser)."""
+        if self.klickade_horn is not None:
+            return
+        bredd, hojd = self.tavla.storlek()
+        self.registrera_skott(event.x / bredd, event.y / hojd)
+
+    def vaxla_helskarm(self):
+        self.helskarm = not self.helskarm
+        self.malfonster.attributes("-fullscreen", self.helskarm)
+
+    def escape(self):
+        if self.klickade_horn is not None:
+            self.avsluta_kalibrering("Kalibreringen avbröts.")
+        elif self.helskarm:
+            self.vaxla_helskarm()
+
+    def kamerainstallningar(self):
+        if sys.platform.startswith("win"):
+            # Öppnar Windows egen dialog för kameran (exponering, vitbalans m.m.)
+            self.kamera.set(cv2.CAP_PROP_SETTINGS, 1)
+        else:
+            messagebox.showinfo("Kamerainställningar",
+                                "På Raspberry Pi ställer du in exponeringen med v4l2-ctl "
+                                "i en terminal. Se avsnittet om kamerainställningar i README.md.")
+
+    def avsluta(self):
+        if self.after_id is not None:
+            self.rot.after_cancel(self.after_id)
+        self.kameratrad.stoppa()
+        self.rot.destroy()
+
+
+def main():
+    kamera = oppna_kamera()
+    bild = forsta_bilden(kamera) if kamera.isOpened() else None
+    if bild is None:
+        print(f"Hittade ingen kamera med nummer {inst.KAMERA_INDEX}. Kontrollera att den är "
+              "inkopplad och inte används av något annat program, eller ändra KAMERA_INDEX "
+              "i installningar.py.")
+        sys.exit(1)
+    print(f"Kameran är igång: {bild.shape[1]}x{bild.shape[0]} pixlar.")
+
+    rot = tk.Tk()
+    Skjutbana(rot, kamera, bild)
+    rot.mainloop()
+
+
+if __name__ == "__main__":
+    main()
