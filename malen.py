@@ -345,4 +345,5 @@ class Fallplatar:
 
 # De fasta målen. Övningar och spel finns i ovningar.py, och hela listan
 # (i den ordning knappen "Byt mål" går igenom dem) i maltavla.py.
-FASTA_MAL = [Precisionstavla(), Fyrtavlor(), Figurmal(), Fallplatar(), Gisslan()]
+FASTA_MAL = [Precisionstavla(), Fyrtavlor(), Figurmal(), Gisslan()]
+# (Fallplåtar används som övning med START-tavla, se ovningar.py)

@@ -193,6 +193,22 @@ kontroll(spel.fas.typ == "paus", "reaktionsspel: träffad tavla försvinner dire
 kor_till(spel, 200.0)
 kontroll(spel.lage == "klar", f"reaktionsspel: klart efter 20 tavlor ({spel.sammanfattning(lista)})")
 
+from ovningar import Fallplatar as FallplatarOvning   # noqa: E402
+
+fall = FallplatarOvning()
+fall.starta(0.0)
+lista = []
+kor_till(fall, 1.0)
+px, py, _ = fall.plat.platar(B, H)[0]
+kontroll(skjut(fall, px, py, 1.0, lista) == "ignorera", "fallplåtar: skott under nedräkningen räknas inte")
+kor_till(fall, 3.1)   # pipet kom vid 3,0 s
+for i, (px, py, _) in enumerate(fall.plat.platar(B, H)):
+    skjut(fall, px, py, 4.0 + i * 0.5, lista)
+fall.tick(6.1)
+info = fall.sammanfattning(lista)
+kontroll(fall.lage == "klar" and info.startswith("Alla nere på 3,00 s"),
+         f"fallplåtar: klockan går från pipet till sista plåten ({info.splitlines()[0]})")
+
 print("Gisslan")
 from malen import FIGUR_ZONER, Gisslan, gisslan_placering   # noqa: E402
 from ovningar import Gisslansituation   # noqa: E402

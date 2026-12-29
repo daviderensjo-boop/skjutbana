@@ -20,6 +20,7 @@ Samma färgregel som i malen.py: rita aldrig rött, orange, gult, brunt eller li
 import math
 import random
 
+from malen import Fallplatar as Platgeometri
 from malen import (GISSLAN_STRAFF, malstorlek, SENASTE_TRAFF, TAVLA_LINJE, TAVLA_SVART, TEXT, TEXT_SVAG,
                    berakna_poang, figur_poang, gisslanscen_poang, i_figur, rita_civil, rita_figur,
                    rita_gisslanscen, rita_ringtavla)
@@ -283,6 +284,75 @@ class Ovning:
 
     def sammanfattning(self, traffar):
         return f"{summa(traffar)} poäng"
+
+
+# ----------------------------------------------------------------------
+# Fallplåtar: fäll fem plåtar på tid
+# ----------------------------------------------------------------------
+class Fallplatar(Ovning):
+    namn = "Fallplåtar"
+    poangregler = ("Varje plåt som faller ger 1 poäng (max 5). Tiden går från pipet tills sista "
+                   "plåten faller – ju snabbare, desto bättre.")
+    beskrivning = ("Fem plåtar på rad. Efter nedräkningen piper det och klockan startar. Fäll alla "
+                   "plåtar så snabbt du kan – klockan stannar när den sista faller.")
+    MAX_S = 60   # klockan stannar här om inte alla plåtar har fallit
+
+    def __init__(self):
+        self.plat = Platgeometri()   # plåtarnas placering och utseende finns i malen.py
+        self.basta = None            # bästa tiden sedan programmet startade
+        super().__init__()
+
+    def bygg_faser(self):
+        return [Fas("skjut", self.MAX_S, "Fäll alla plåtar!", signal=True, nere=set(),
+                    sluttid=None)]
+
+    def tidtext(self):
+        f = self.fas
+        if f is not None and f.typ == "skjut":
+            return tid_text(self.nu - f.start, 2)   # klockan räknar uppåt
+        return super().tidtext()
+
+    def rita(self, c, bredd, hojd, traffar):
+        if self.lage == "start":
+            self.rita_start(c, bredd, hojd)
+            return
+        self.plat.rita(c, bredd, hojd, traffar)   # plåtarna syns även under nedräkningen
+        if self.lage == "klar":
+            self.rita_rubrik(c, bredd, hojd, traffar)
+            self.rita_startknapp(c, bredd, hojd)
+            return
+        f = self.fas
+        mitt = bredd / 2
+        c.create_text(mitt, hojd * 0.03, anchor="n", text=f.text, fill=TEXT_SVAG,
+                      font=("Helvetica", -int(hojd / 24)))
+        if f.typ == "nedrakning":
+            text = str(max(1, math.ceil(self.kvar())))
+        else:
+            text = f"{tid_text(self.nu - f.start, 2)} s"
+        c.create_text(mitt, hojd * 0.08, anchor="n", text=text, fill=TEXT,
+                      font=("Helvetica", -int(hojd / 9), "bold"))
+
+    def poang_i_fas(self, fas, x, y, bredd, hojd, tid):
+        i = self.plat.vilken(x, y, bredd, hojd)
+        if i is None or i in fas.data["nere"]:
+            return 0   # bom, eller plåten låg redan nere
+        fas.data["nere"].add(i)
+        if len(fas.data["nere"]) == self.plat.ANTAL:
+            fas.data["sluttid"] = max(0.0, tid - fas.start)
+            fas.klar = True
+            if self.basta is None or fas.data["sluttid"] < self.basta:
+                self.basta = fas.data["sluttid"]
+        return 1
+
+    def sammanfattning(self, traffar):
+        fas = next(f for f in self.faser if f.typ == "skjut")
+        sluttid = fas.data["sluttid"]
+        if sluttid is None:
+            return f"{len(fas.data['nere'])} av {self.plat.ANTAL} plåtar på {self.MAX_S} s"
+        text = f"Alla nere på {tid_text(sluttid, 2)} s   ·   {len(traffar)} skott"
+        if self.basta is not None:
+            text += f"\nBästa idag: {tid_text(self.basta, 2)} s"
+        return text
 
 
 # ----------------------------------------------------------------------
@@ -609,4 +679,4 @@ class Reaktionsspel(Ovning):
         return text
 
 
-OVNINGAR = [Duell(), Snabbserier(), Faltstationer(), Gisslansituation(), Reaktionsspel()]
+OVNINGAR = [Fallplatar(), Duell(), Snabbserier(), Faltstationer(), Gisslansituation(), Reaktionsspel()]

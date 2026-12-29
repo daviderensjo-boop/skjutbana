@@ -18,7 +18,7 @@ och skrivbord) och på Windows.
 | `detektor.py` | Hittar de korta röda blixtarna |
 | `kalibrering.py` | Perspektivtransform från kamerabild till mål |
 | `maltavla.py` | Ritar tavlan och räknar poäng |
-| `malen.py` | De fasta målen: precisionstavla, fyra tavlor, figurmål, fallplåtar, gisslan |
+| `malen.py` | De fasta målen: precisionstavla, fyra tavlor, figurmål, gisslan (och fallplåtarnas utseende) |
 | `ovningar.py` | Övningar med moment och reaktionsspelet |
 | `rorliga.py` | Rörliga mål: löpande tavla, tivoli, gatan |
 | `utseende.py` | Färger, typsnitt och knappar i kontrollfönstret |
@@ -152,8 +152,7 @@ kameraupplösning, kameranummer med mera.
 
 Välj mål med knapparna i kontrollfönstret eller med M.
 
-**Fasta mål**: Precisionstavla, Fyra tavlor, Figurmål, Fallplåtar (med tidtagning) och
-Gisslan: en brottsling (svart) bakom en gisslan (blå). Brottslingen ger 5/3/1 som figurmålet,
+**Fasta mål**: Precisionstavla, Fyra tavlor, Figurmål och Gisslan: en brottsling (svart) bakom en gisslan (blå). Brottslingen ger 5/3/1 som figurmålet,
 och en träff på gisslan ger −10.
 
 **Övningar med moment** börjar med en START-tavla. Skjut på den (eller klicka med musen)
@@ -162,6 +161,7 @@ resultatet och en liten START-tavla nere till höger för en ny omgång.
 
 | Övning | Så går den till |
 |---|---|
+| Fallplåtar | Fem plåtar. Efter nedräkningen piper det och klockan startar. Den stannar när sista plåten faller. Bästa tiden visas så länge programmet är igång. |
 | Duell | Tavlan vänds fram i 3 s och bort i 7 s, fem gånger. Ett skott per gång. |
 | Snabbserier | Tre moment med 5 skott på 20, 10 och 6 sekunder. Det piper när ett moment börjar. |
 | Fältstationer | Tre stationer med 2–4 figurer. Du ser figurerna i 5 s, sedan piper det och du har 8–10 s på dig. |
@@ -189,7 +189,7 @@ START-skärmen.
 |---|---|
 | Precisionstavla, Fyra tavlor, Duell, Snabbserier, Löpande tavla | Ringarna 1–10 (mitten 10). Duell: ett skott per vändning. Snabbserier: fem per moment. Löpande: ett per passage. Fler skott ger 0. |
 | Figurmål, Fältstationer | Zonerna 5 / 3 / 1 |
-| Fallplåtar | 1 per fälld plåt, och tiden tills alla ligger |
+| Fallplåtar | 1 per fälld plåt, och tiden från pipet tills alla ligger |
 | Gisslan, Gatan | Brottslingen 5 / 3 / 1, gisslan eller civil −10, pelare 0 |
 | Gisslansituation | Brottslingen 5 / 3 / 1 + fartbonus 0–5. Gisslan eller civil −10. |
 | Reaktionsspel | 1–10 efter hur snabbt du träffar |
