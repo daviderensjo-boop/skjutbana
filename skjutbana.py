@@ -11,7 +11,7 @@ Två fönster öppnas:
 
 Tangenter (fungerar i båda fönstren):
     R    nollställ        K    kalibrera (tryck igen för att avbryta)
-    M    byt mål
+    M    byt mål          − / +  mindre / större mål
     F11  helskärm         Esc  avbryt kalibrering / lämna helskärm
 
 Filer:
@@ -21,9 +21,12 @@ Filer:
     kalibrering.py    perspektivtransform kamera -> mål
     maltavla.py       håller reda på träffar och ritar resultatet
     malen.py          måltyperna (precisionstavla, figurmål, fallplåtar …)
+    ovningar.py       övningar med moment (duell, snabbserier …) och reaktionsspel
+    rorliga.py        rörliga mål (löpande tavla, tivoli, gatan)
     utseende.py       färger, typsnitt och knappar i kontrollfönstret
 """
 
+import json
 import os
 import queue
 import sys
@@ -38,11 +41,31 @@ import installningar as inst
 from detektor import Traffdetektor
 from kalibrering import HORN_NAMN, Kalibrering, ar_giltiga_horn
 from kamera import Kameratrad, forsta_bilden, oppna_kamera
+from malen import malstorlek, satt_malstorlek
 from maltavla import ALLA_MAL, BAKGRUND, Maltavla
 import utseende as ui
 
 MAPP = os.path.dirname(os.path.abspath(__file__))
 KALIBRERINGSFIL = os.path.join(MAPP, inst.KALIBRERINGSFIL)
+SPARFIL = os.path.join(MAPP, "sparat.json")   # sådant som ändras i programmet, t.ex. målstorlek
+
+
+def las_sparat():
+    try:
+        with open(SPARFIL, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def spara(nyckel, varde):
+    data = las_sparat()
+    data[nyckel] = varde
+    try:
+        with open(SPARFIL, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+    except OSError as fel:
+        print(f"Kunde inte spara {SPARFIL}: {fel}")
 
 
 # Hjälptexter som visas när musen hålls över reglagen
@@ -87,6 +110,7 @@ class Skjutbana:
 
         self.kalibrering = Kalibrering(bredd, hojd)
         self.kalibrering.ladda(KALIBRERINGSFIL)
+        satt_malstorlek(las_sparat().get("malstorlek", inst.MALSTORLEK))
         self.detektor = Traffdetektor()
         self.detektor.omrade = self.kalibrering.omrade_mask()
 
@@ -105,6 +129,10 @@ class Skjutbana:
             rot.bind_all(tangent, lambda e: self.nollstall())
         for tangent in ("<Key-k>", "<Key-K>"):
             rot.bind_all(tangent, lambda e: self.vaxla_kalibrering())
+        for tangent in ("<Key-plus>", "<KP_Add>"):
+            rot.bind_all(tangent, lambda e: self.andra_storlek(+0.1))
+        for tangent in ("<Key-minus>", "<KP_Subtract>"):
+            rot.bind_all(tangent, lambda e: self.andra_storlek(-0.1))
         for tangent in ("<Key-m>", "<Key-M>"):
             rot.bind_all(tangent, lambda e: self.byt_mal())
         rot.bind_all("<F11>", lambda e: self.vaxla_helskarm())
@@ -161,10 +189,16 @@ class Skjutbana:
                                    font=(ui.MONO, 9))
         self.signalinfo.pack(fill="x", pady=(4, 0))
 
-        self.reglage_knapp = tk.Label(detkort, text="⚙  Justera detektorn …", bg=ui.KORT,
+        lankar = tk.Frame(detkort, bg=ui.KORT)
+        lankar.pack(fill="x", pady=(6, 0))
+        self.reglage_knapp = tk.Label(lankar, text="⚙  Justera detektorn …", bg=ui.KORT,
                                       fg=ui.INFO, cursor="hand2", font=ui.typsnitt(10))
-        self.reglage_knapp.pack(anchor="w", pady=(6, 0))
+        self.reglage_knapp.pack(side="left")
         self.reglage_knapp.bind("<Button-1>", lambda e: self.vaxla_reglage())
+        kameralank = tk.Label(lankar, text="Kamerainställningar …", bg=ui.KORT,
+                              fg=ui.INFO, cursor="hand2", font=ui.typsnitt(10))
+        kameralank.pack(side="left", padx=(24, 0))
+        kameralank.bind("<Button-1>", lambda e: self.kamerainstallningar())
 
         # Reglagen ligger i ett eget litet fönster som döljs tills det behövs
         self.reglagefonster = tk.Toplevel(rot, bg=ui.KORT)
@@ -208,26 +242,59 @@ class Skjutbana:
         self.skottrad = tk.Frame(res, bg=ui.KORT)
         self.skottrad.pack(anchor="w", pady=(10, 0))
 
-        malkort = ui.kort(hoger, "Mål", fill="x", padx=6, pady=6)
+        malkort = ui.kort(hoger, "Mål  ·  M byter", fill="x", padx=6, pady=6)
         self.malknappar = []
         rutnat = tk.Frame(malkort, bg=ui.KORT)
         rutnat.pack(fill="x")
-        rutnat.columnconfigure((0, 1), weight=1, uniform="mal")
+        rutnat.columnconfigure((0, 1, 2), weight=1, uniform="mal")
         for nr, mal in enumerate(ALLA_MAL):
             k = ui.Knapp(rutnat, mal.namn, lambda nr=nr: self.valj_mal(nr))
-            k.grid(row=nr // 2, column=nr % 2, sticky="ew", padx=2, pady=2)
+            k.grid(row=nr // 3, column=nr % 3, sticky="ew", padx=2, pady=2)
+            if mal.poangregler:
+                ui.Hjalptext([k], f"{mal.namn}\n\nPoäng: {mal.poangregler}")
             self.malknappar.append(k)
-        tk.Label(malkort, text="M  byter till nästa mål", bg=ui.KORT, fg=ui.TEXT_SVAG,
-                 font=ui.typsnitt(9)).pack(anchor="w", pady=(4, 0))
 
         styr = ui.kort(hoger, "Styrning", fill="x", padx=6, pady=6)
-        ui.Knapp(styr, "Nollställ", self.nollstall, stil="primar",
-                 tangent="R").pack(fill="x", pady=2)
-        self.kalibrera_knapp = ui.Knapp(styr, "Kalibrera", self.vaxla_kalibrering, tangent="K")
-        self.kalibrera_knapp.pack(fill="x", pady=2)
-        ui.Knapp(styr, "Helskärm på målet", self.vaxla_helskarm,
-                 tangent="F11").pack(fill="x", pady=2)
-        ui.Knapp(styr, "Kamerainställningar", self.kamerainstallningar).pack(fill="x", pady=2)
+        rad = tk.Frame(styr, bg=ui.KORT)
+        rad.pack(fill="x")
+        rad.columnconfigure((0, 1), weight=1, uniform="styr")
+        ui.Knapp(rad, "Nollställ", self.nollstall, stil="primar",
+                 tangent="R").grid(row=0, column=0, sticky="ew", padx=2, pady=2)
+        self.kalibrera_knapp = ui.Knapp(rad, "Kalibrera", self.vaxla_kalibrering, tangent="K")
+        self.kalibrera_knapp.grid(row=0, column=1, sticky="ew", padx=2, pady=2)
+        ui.Knapp(rad, "Helskärm", self.vaxla_helskarm,
+                 tangent="F11").grid(row=1, column=0, sticky="ew", padx=2, pady=2)
+
+        # Målstorlek: − 100 % +
+        storlek = tk.Frame(rad, bg=ui.FALT)
+        storlek.grid(row=1, column=1, sticky="nsew", padx=2, pady=2)
+        minus = ui.Knapp(storlek, "−", lambda: self.andra_storlek(-0.1))
+        minus.config(padx=12, anchor="center", font=ui.typsnitt(12, "bold"))
+        minus.pack(side="left", fill="y")
+        plus = ui.Knapp(storlek, "+", lambda: self.andra_storlek(+0.1))
+        plus.config(padx=12, anchor="center", font=ui.typsnitt(12, "bold"))
+        plus.pack(side="right", fill="y")
+        self.storlek_text = tk.Label(storlek, bg=ui.FALT, fg=ui.TEXT, font=ui.typsnitt(10))
+        self.storlek_text.pack(side="left", expand=True)
+        ui.Hjalptext([self.storlek_text, minus, plus],
+                     "Målstorlek (tangenterna − och +).\n\nGör målen mindre i ett kort rum, så "
+                     "känns det som att skjuta på längre håll. Gäller alla mål och sparas till "
+                     "nästa gång. Byte av storlek nollställer.")
+        self.visa_storlek()
+
+    def visa_storlek(self):
+        self.storlek_text.config(text=f"Mål {malstorlek():.0%}")
+
+    def andra_storlek(self, steg):
+        if self.klickade_horn is not None:
+            return   # inte under kalibrering
+        fore = malstorlek()
+        if satt_malstorlek(fore + steg) == fore:
+            return
+        spara("malstorlek", malstorlek())
+        self.visa_storlek()
+        self.nollstall()   # gamla träffar stämmer inte med den nya storleken
+        self.detektor.vila(time.monotonic(), inst.VILA_VID_BILDBYTE_MS / 1000)
 
     def vaxla_reglage(self):
         f = self.reglagefonster
@@ -276,7 +343,11 @@ class Skjutbana:
                 break
             u, v = self.kalibrering.kamera_till_mal(x, y)
             self.senaste_traff = (x, y, tid)
-            self.registrera_skott(u, v)
+            self.registrera_skott(u, v, tid)
+
+        # Övningar med tidtagning: byt fas, rita om nedräkningen m.m.
+        if self.tavla.tick(nu):
+            self.detektor.vila(nu, inst.VILA_VID_BILDBYTE_MS / 1000)
 
         # Kamerabilden (bara om en ny bild har kommit)
         if not self.kameratrad.kamera_ok:
@@ -296,12 +367,13 @@ class Skjutbana:
         self.uppdatera_signalinfo()
         self.after_id = self.rot.after(inst.FORHANDSVISNING_MS, self.uppdatera)
 
-    def registrera_skott(self, u, v):
+    def registrera_skott(self, u, v, tid=None):
         """Lägger till en träff i målkoordinater (0–1) och uppdaterar resultatet."""
         if not (-0.02 <= u <= 1.02 and -0.02 <= v <= 1.02):
             return   # utanför målytan
-        poang = self.tavla.lagg_till_traff(min(max(u, 0), 1), min(max(v, 0), 1))
-        print(f"Skott {len(self.tavla.traffar)}: {poang} poäng  (totalt {self.tavla.summa()})")
+        poang = self.tavla.lagg_till_traff(min(max(u, 0), 1), min(max(v, 0), 1), tid)
+        if poang is not None:
+            print(f"Skott {len(self.tavla.traffar)}: {poang} poäng  (totalt {self.tavla.summa()})")
         self.uppdatera_resultat()
 
     # ------------------------------------------------------------------
@@ -381,7 +453,7 @@ class Skjutbana:
                     f"({nr + 1} av 4). Målfönstret ska visas i helskärm på projektorn. "
                     "Esc avbryter.")
             self.satt_bricka("KALIBRERAR", ui.VARNING)
-            self.kalibrera_knapp.satt("Avbryt kalibrering", "fara")
+            self.kalibrera_knapp.satt("Avbryt", "fara")
         else:
             self.kalibrera_knapp.satt("Kalibrera", "vanlig")
             if self.kalibrering.ar_kalibrerad:
@@ -421,6 +493,8 @@ class Skjutbana:
 
     def vaxla_kalibrering(self):
         if self.klickade_horn is None:
+            if hasattr(self.tavla.mal, "tick"):
+                self.tavla.nollstall()          # en pågående övning avbryts
             self.klickade_horn = []
             self.kameratrad.detektera = False   # inga skott under kalibrering
             self.tavla.kalibrering_steg = 0

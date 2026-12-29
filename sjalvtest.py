@@ -130,6 +130,158 @@ kontroll(platar.poang(px, py, B, H, traffar) == 0, "fallplåtar: en plåt som re
 info = platar.info(traffar, [0.0, 0.5, 1.0, 1.5, 2.25], B, H)
 kontroll(info.startswith("Alla nere på 2,25 s"), f"fallplåtar: tidtagning ({info})")
 
+print("Övningar")
+from ovningar import Duell, Reaktionsspel, Snabbserier   # noqa: E402
+
+
+def kor_till(ovning, t):
+    """Låter tiden gå fram till t (sekunder), som om fönstret uppdaterades."""
+    while ovning.nu < t:
+        ovning.tick(min(t, ovning.nu + 0.02))
+
+
+def skjut(ovning, x, y, t, lista):
+    """Simulerar ett skott som Maltavla gör det. Returnerar poängen eller svaret."""
+    svar = ovning.fore_skott(x, y, B, H, t)
+    if svar:
+        return svar
+    p = ovning.poang(x, y, B, H, lista, t)
+    lista.append((x / B, y / H, p))
+    return p
+
+
+duell = Duell()
+cx, cy, _ = duell.start_knapp(B, H)
+kontroll(duell.fore_skott(10, 10, B, H, 0.0) == "ignorera", "övning: skott bredvid START räknas inte")
+kontroll(duell.fore_skott(cx, cy, B, H, 0.0) == "starta", "övning: skott på START startar övningen")
+duell.starta(0.0)
+lista = []
+mx, my, _ = duell.tavla(B, H)
+kontroll(skjut(duell, mx, my, 1.0, lista) == "ignorera", "duell: skott under nedräkningen räknas inte")
+kor_till(duell, 4.0)   # nedräkning 3 s, sedan visas tavlan i 3 s
+kontroll(skjut(duell, mx, my, 4.0, lista) == 10, "duell: mitt i prick när tavlan visas ger 10")
+kontroll(skjut(duell, mx, my, 4.5, lista) == 0, "duell: andra skottet i samma vändning ger 0")
+kor_till(duell, 7.0)
+kontroll(skjut(duell, mx, my, 6.1, lista) == 0, "duell: fördröjt skott räknas mot rätt vändning")
+kontroll(skjut(duell, mx, my, 8.0, lista) == "ignorera", "duell: skott när tavlan är bortvänd räknas inte")
+kor_till(duell, 60.0)
+kontroll(duell.lage == "klar", f"duell: klar efter fem vändningar ({duell.sammanfattning(lista)})")
+
+serie = Snabbserier()
+serie.starta(0.0)
+lista = []
+mx, my, _ = serie.tavla(B, H)
+kor_till(serie, 3.5)
+for i in range(5):
+    skjut(serie, mx, my, 3.5 + i * 0.5, lista)
+kor_till(serie, 6.0)
+kontroll(serie.fas.typ == "paus", "snabbserier: momentet slutar när alla fem skott är skjutna")
+kontroll(serie.sammanfattning(lista).startswith("50 av 150"), f"snabbserier: {serie.sammanfattning(lista)}")
+
+spel = Reaktionsspel()
+spel.starta(0.0)
+lista = []
+while not (spel.fas and spel.fas.typ == "skjut"):
+    spel.tick(spel.nu + 0.02)
+fas = spel.fas
+tx, ty = fas.data["u"] * B, fas.data["v"] * H
+kontroll(skjut(spel, tx + 200, ty + 200, fas.start + 0.3, lista) == 0, "reaktionsspel: skott bredvid tavlan ger 0")
+p = skjut(spel, tx, ty, fas.start + 0.4, lista)
+kontroll(1 <= p <= 10, f"reaktionsspel: träff ger {p} poäng (snabbare = fler)")
+spel.tick(spel.nu + 0.02)
+kontroll(spel.fas.typ == "paus", "reaktionsspel: träffad tavla försvinner direkt")
+kor_till(spel, 200.0)
+kontroll(spel.lage == "klar", f"reaktionsspel: klart efter 20 tavlor ({spel.sammanfattning(lista)})")
+
+print("Gisslan")
+from malen import FIGUR_ZONER, Gisslan, gisslan_placering   # noqa: E402
+from ovningar import Gisslansituation   # noqa: E402
+
+gm = Gisslan()
+cx, cy, sk = gm.placering(B, H)
+(bx, by, bs), (gx, gy, gs) = gisslan_placering(cx, cy, sk, 1, 0.17)
+huvud_y = FIGUR_ZONER[0][1][0]
+kontroll(gm.poang(bx, by + huvud_y * bs, B, H, []) == 5, "gisslan: brottslingens huvud ger 5")
+kontroll(gm.poang(gx, gy, B, H, []) == -10, "gisslan: träff på gisslan ger −10")
+kontroll(gm.poang(bx - 0.2 * bs, by + 0.3 * bs, B, H, []) == 1, "gisslan: brottslingens synliga kant ger 1")
+kontroll(gm.poang(bx - 0.5 * bs, by, B, H, []) == 0, "gisslan: bredvid ger 0")
+
+gs_ovn = Gisslansituation()
+gs_ovn.starta(0.0)
+lista = []
+while not (gs_ovn.fas and gs_ovn.fas.typ == "skjut"):
+    gs_ovn.tick(gs_ovn.nu + 0.02)
+fas = gs_ovn.fas
+kontroll(not fas.data["civil"], "gisslansituation: första situationen är alltid en brottsling")
+cx, cy, sk = gs_ovn.scen(fas, B, H)
+(bx, by, bs), (gx, gy, gs) = gisslan_placering(cx, cy, sk, fas.data["sida"], fas.data["tackning"])
+p = skjut(gs_ovn, bx, by + huvud_y * bs, fas.start + 0.2, lista)
+kontroll(p >= 9, f"gisslansituation: snabb huvudträff ger {p} poäng (5 + fartbonus)")
+gs_ovn.tick(gs_ovn.nu + 0.02)
+kontroll(gs_ovn.fas.typ == "paus", "gisslansituation: träffad brottsling försvinner direkt")
+while not (gs_ovn.fas and gs_ovn.fas.typ == "skjut"):
+    gs_ovn.tick(gs_ovn.nu + 0.02)
+fas = gs_ovn.fas
+cx, cy, sk = gs_ovn.scen(fas, B, H)
+if fas.data["civil"]:
+    p = skjut(gs_ovn, cx, cy, fas.start + 0.3, lista)
+else:
+    _, (gx, gy, _) = gisslan_placering(cx, cy, sk, fas.data["sida"], fas.data["tackning"])
+    p = skjut(gs_ovn, gx, gy, fas.start + 0.3, lista)
+kontroll(p == -10, "gisslansituation: träff på gisslan eller civil ger −10")
+kor_till(gs_ovn, 200.0)
+kontroll(gs_ovn.lage == "klar", "gisslansituation: klar efter tolv situationer")
+
+print("Rörliga mål")
+import rorliga   # noqa: E402
+from rorliga import Gatan, LopandeTavla, Tivoli   # noqa: E402
+
+lop = LopandeTavla()
+lop.starta(0.0)
+lista = []
+kor_till(lop, 4.0)
+fas = lop.fas
+x, y, r = lop.position(fas, 4.0 - rorliga.FORDROJNING, B, H)
+kontroll(skjut(lop, x, y, 4.0, lista) == 10, "löpande tavla: mitt i prick där tavlan syntes ger 10")
+x2, y2, _ = lop.position(fas, 4.0, B, H)
+kontroll(abs(x2 - x) > 5, "löpande tavla: tavlan har hunnit flytta sig medan skottet registrerades")
+kontroll(skjut(lop, x, y, 4.1, lista) == 0, "löpande tavla: andra skottet i samma passage ger 0")
+
+tiv = Tivoli()
+tiv.starta(0.0)
+lista = []
+kor_till(tiv, 5.0)
+fas = tiv.fas
+id_, ax, ay, s_, d_, p_ = tiv.ankor(fas, 5.0 - rorliga.FORDROJNING, B, H)[0]
+kontroll(skjut(tiv, ax, ay, 5.0, lista) == p_, f"tivoli: träffad anka ger {p_} poäng")
+kontroll(skjut(tiv, ax, ay, 5.0, lista) == 0, "tivoli: en anka som redan fallit ger 0")
+
+gatan = Gatan()
+gatan.starta(0.0)
+lista = []
+while not (gatan.fas and gatan.fas.typ == "skjut"):
+    gatan.tick(gatan.nu + 0.02)
+fas = gatan.fas
+kor_till(gatan, fas.start + 0.15 * fas.data["gangare"][0]["sek"])
+x0, y0, x1, y1 = gatan.pelare(B, H)[0]
+kontroll(skjut(gatan, (x0 + x1) / 2, (y0 + y1) / 2, gatan.nu, lista) == 0, "gatan: skott i pelaren ger 0")
+g = fas.data["gangare"][0]
+px, py = gatan.position(g, fas, gatan.nu - rorliga.FORDROJNING, B, H)
+kontroll(skjut(gatan, px, py + 0.08 * gatan.skala(B, H), gatan.nu, lista) == 5,
+         "gatan: brottsling mitt i bröstet ger 5")
+
+print("Målstorlek")
+from malen import Precisionstavla, malstorlek, satt_malstorlek   # noqa: E402
+
+prec = Precisionstavla()
+_, _, r_full = prec.geometri(B, H)
+satt_malstorlek(0.5)
+_, _, r_halv = prec.geometri(B, H)
+kontroll(abs(r_halv - r_full / 2) < 1e-6, "målstorlek 50 % ger halva tavlan")
+kontroll(prec.poang(B / 2, H / 2 + r_full * 0.75, B, H, []) == 0, "liten tavla: skott utanför den ger 0")
+kontroll(satt_malstorlek(0.1) == 0.3 and satt_malstorlek(9) == 1.5, "målstorleken hålls mellan 30 och 150 %")
+satt_malstorlek(1.0)
+
 print()
 print("Allt fungerar!" if antal_fel == 0 else f"{antal_fel} test misslyckades.")
 raise SystemExit(1 if antal_fel else 0)

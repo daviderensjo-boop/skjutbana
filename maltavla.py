@@ -2,7 +2,9 @@
 Måltavlan: håller reda på träffarna och ritar målet, träffarna och resultatet
 på en Tkinter-canvas (det fönster som projektorn visar).
 
-Själva målen (precisionstavla, figurmål, fallplåtar …) finns i malen.py.
+Själva målen (precisionstavla, figurmål, fallplåtar …) finns i malen.py,
+övningarna med moment och reaktionsspelet i ovningar.py och de rörliga målen
+i rorliga.py.
 
 Träffar sparas i normaliserade målkoordinater (u, v mellan 0 och 1), så
 att de hamnar rätt även om fönstret byter storlek eller går till helskärm.
@@ -10,8 +12,20 @@ att de hamnar rätt även om fönstret byter storlek eller går till helskärm.
 
 import time
 
-from malen import (ALLA_MAL, BAKGRUND, SENASTE_TRAFF, TAVLA_SVART, TEXT, TEXT_SVAG,  # noqa: F401
-                   TRAFF, berakna_poang)
+from installningar import LJUDSIGNAL
+
+from malen import (BAKGRUND, FASTA_MAL, malstorlek, KONTUR, SENASTE_TRAFF, TAVLA_SVART, TEXT,  # noqa: F401
+                   TEXT_SVAG, TRAFF, berakna_poang)
+from ovningar import OVNINGAR
+from rorliga import RORLIGA_MAL
+
+# Alla mål i den ordning knappen "Byt mål" går igenom dem
+ALLA_MAL = FASTA_MAL + OVNINGAR + RORLIGA_MAL
+
+# Kalibreringen visas alltid som vit ram på svart, så att hörnen syns tydligt i kameran
+KALIB_BAKGRUND = "#000000"
+KALIB_RAM = "#ffffff"
+KALIB_SVAG = "#9aa0a6"
 
 
 class Maltavla:
@@ -32,19 +46,50 @@ class Maltavla:
     # ------------------------------------------------------------------
     # Träffar och poäng
     # ------------------------------------------------------------------
-    def lagg_till_traff(self, u, v):
-        """Registrerar en träff i målkoordinater (u, v). Returnerar poängen."""
+    def lagg_till_traff(self, u, v, tid=None):
+        """Registrerar ett skott i målkoordinater (u, v), avfyrat vid `tid`
+        (time.monotonic()). Returnerar poängen, eller None om skottet inte räknades
+        (t.ex. under en paus, eller ett skott på START-tavlan)."""
+        tid = time.monotonic() if tid is None else tid
         bredd, hojd = self.storlek()
-        poang = self.mal.poang(u * bredd, v * hojd, bredd, hojd, self.traffar)
+        x, y = u * bredd, v * hojd
+        fore_skott = getattr(self.mal, "fore_skott", None)   # bara övningarna har den
+        if fore_skott:
+            svar = fore_skott(x, y, bredd, hojd, tid)
+            if svar == "starta":
+                self.nollstall()
+                self.mal.starta(time.monotonic())
+                self.rita()
+                return None
+            if svar == "ignorera":
+                return None
+        poang = self.mal.poang(x, y, bredd, hojd, self.traffar, tid)
         self.traffar.append((u, v, poang))
-        self.tider.append(time.monotonic())
+        self.tider.append(tid)
         self.rita()
         return poang
 
     def nollstall(self):
         self.traffar.clear()
         self.tider.clear()
+        if hasattr(self.mal, "nollstall"):
+            self.mal.nollstall()   # övningarna går tillbaka till START
         self.rita()
+
+    def tick(self, nu):
+        """Driver övningarna med tidtagning. Anropas ca 25 gånger per sekund.
+        Returnerar True om målbilden just ändrades mycket (t.ex. en tavla dök upp)."""
+        mal = self.mal
+        if not hasattr(mal, "tick"):
+            return False
+        if mal.tick(nu):
+            self.rita()
+        if mal.pip:
+            mal.pip = False
+            if LJUDSIGNAL:
+                self.canvas.bell()
+        byte, mal.bildbyte = mal.bildbyte, False
+        return byte
 
     def byt_mal(self):
         """Går till nästa mål och nollställer (poängen räknas olika per mål)."""
@@ -77,12 +122,16 @@ class Maltavla:
 
     def rita_traffar(self, bredd, hojd):
         c = self.canvas
-        r = max(4, min(bredd, hojd) / 90)   # träffmarkeringens storlek
-        for i, (u, v, _) in enumerate(self.traffar):
+        r = max(3, min(bredd, hojd) / 90 * max(0.5, malstorlek()))   # träffmarkeringens storlek
+        urval = getattr(self.mal, "synliga_traffar", None)   # övningar visar ibland bara några
+        index = urval(self.traffar) if urval else range(len(self.traffar))
+        senaste = len(self.traffar) - 1
+        for i in index:
+            u, v, _ = self.traffar[i]
             x, y = u * bredd, v * hojd
-            if i == len(self.traffar) - 1:   # senaste träffen: större och grön
+            if i == senaste:   # senaste träffen: större och grön
                 c.create_oval(x - r * 1.4, y - r * 1.4, x + r * 1.4, y + r * 1.4,
-                              fill=SENASTE_TRAFF, outline=TEXT, width=2)
+                              fill=SENASTE_TRAFF, outline=KONTUR, width=2)
             else:
                 c.create_oval(x - r, y - r, x + r, y + r, fill=TRAFF, outline=TAVLA_SVART)
 
@@ -117,7 +166,10 @@ class Maltavla:
             y += hojd / 22
 
         # Nederkant: målets namn till vänster, målets egen info i mitten
-        c.create_text(marginal, hojd - marginal, anchor="sw", text=self.mal.namn,
+        namn = self.mal.namn
+        if malstorlek() != 1.0:
+            namn += f"  ·  målstorlek {malstorlek():.0%}"
+        c.create_text(marginal, hojd - marginal, anchor="sw", text=namn,
                       fill=TEXT_SVAG, font=liten)
         info = self.mal.info(self.traffar, self.tider, bredd, hojd)
         if info:
@@ -127,9 +179,10 @@ class Maltavla:
     def rita_kalibrering(self, bredd, hojd):
         """Visar en vit ram längs bildens kant så att hörnen syns i kameran."""
         c = self.canvas
+        c.create_rectangle(0, 0, bredd, hojd, fill=KALIB_BAKGRUND, outline="")
         tjocklek = max(4, int(hojd / 60))
         halv = tjocklek / 2
-        c.create_rectangle(halv, halv, bredd - halv, hojd - halv, outline=TEXT, width=tjocklek)
+        c.create_rectangle(halv, halv, bredd - halv, hojd - halv, outline=KALIB_RAM, width=tjocklek)
 
         # Siffror vid hörnen, i den ordning de ska klickas. Nästa hörn markeras.
         horn = [(0, 0), (bredd, 0), (bredd, hojd), (0, hojd)]
@@ -139,10 +192,10 @@ class Maltavla:
             ty = y + forskjutning if y == 0 else y - forskjutning
             aktiv = i == self.kalibrering_steg
             c.create_text(tx, ty, text=str(i + 1),
-                          fill=SENASTE_TRAFF if aktiv else TEXT_SVAG,
+                          fill="#00ff66" if aktiv else KALIB_SVAG,
                           font=("Helvetica", -int(hojd / (8 if aktiv else 14)), "bold"))
 
-        c.create_text(bredd / 2, hojd / 2, fill=TEXT, justify="center",
+        c.create_text(bredd / 2, hojd / 2, fill=KALIB_RAM, justify="center",
                       font=("Helvetica", -int(hojd / 22)),
                       text="KALIBRERING\n\nKlicka på hörnen i kamerabilden\n"
                            f"(nu: hörn {self.kalibrering_steg + 1})")

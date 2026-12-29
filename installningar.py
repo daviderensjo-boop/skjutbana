@@ -29,7 +29,18 @@ BAKGRUND_TAKT = 0.05    # hur snabbt bakgrundsbilden anpassar sig (0–1). Högr
 # ---------------------------------------------------------------------------
 MALFONSTER_STORLEK = "1024x576"   # fönstrets storlek innan du växlar till helskärm
 STARTA_I_HELSKARM = False         # True = målfönstret startar direkt i helskärm
+MALSTORLEK = 1.0                  # målens storlek (1.0 = normal, 0.5 = halva). Ändras med
+                                  # − och + i programmet; det senaste värdet sparas i
+                                  # sparat.json och används nästa gång
 MUSKLICK_SKJUTER = True           # klick med musen på måltavlan = simulerat skott (bra för test)
+LJUDSIGNAL = True                 # pip när ett moment börjar och när en övning är klar
+FORDROJNING_MS = 100              # rörliga mål: hur mycket projektorn + kameran ligger efter.
+                                  # Träffar räknas mot var målet syntes så här långt före
+                                  # skottet registrerades. Hamnar träffar på rörliga mål
+                                  # efter (bakom) målet: öka. Hamnar de före: minska.
+VILA_VID_BILDBYTE_MS = 250        # när en övning byter bild (en tavla dyker upp eller
+                                  # försvinner) räknas inga skott så här länge, så att
+                                  # bildbytet inte kan tas för en laserblixt
 
 # ---------------------------------------------------------------------------
 # Kontrollfönstret

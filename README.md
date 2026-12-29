@@ -18,6 +18,9 @@ och skrivbord) och på Windows.
 | `detektor.py` | Hittar de korta röda blixtarna |
 | `kalibrering.py` | Perspektivtransform från kamerabild till mål |
 | `maltavla.py` | Ritar tavlan och räknar poäng |
+| `malen.py` | De fasta målen: precisionstavla, fyra tavlor, figurmål, fallplåtar, gisslan |
+| `ovningar.py` | Övningar med moment och reaktionsspelet |
+| `rorliga.py` | Rörliga mål: löpande tavla, tivoli, gatan |
 | `utseende.py` | Färger, typsnitt och knappar i kontrollfönstret |
 | `sjalvtest.py` | Testar allt utom kameran och fönstren |
 | `kalibrering.json` | Skapas när du har kalibrerat |
@@ -138,10 +141,70 @@ kameraupplösning, kameranummer med mera.
 
 | Tangent | Funktion |
 |---|---|
-| R | Nollställ |
+| R | Nollställ (avbryter en övning och visar START igen) |
+| M | Byt till nästa mål |
+| − / + | Mindre / större mål (10 % per tryck) |
 | K | Kalibrera (tryck igen för att avbryta) |
 | F11 | Helskärm för målfönstret av/på |
 | Esc | Avbryt kalibreringen / lämna helskärm |
+
+## Mål, övningar och spel
+
+Välj mål med knapparna i kontrollfönstret eller med M.
+
+**Fasta mål**: Precisionstavla, Fyra tavlor, Figurmål, Fallplåtar (med tidtagning) och
+Gisslan: en brottsling (svart) bakom en gisslan (blå). Brottslingen ger 5/3/1 som figurmålet,
+och en träff på gisslan ger −10.
+
+**Övningar med moment** börjar med en START-tavla. Skjut på den (eller klicka med musen)
+så startar övningen, och du behöver inte gå till datorn. När övningen är klar visas
+resultatet och en liten START-tavla nere till höger för en ny omgång.
+
+| Övning | Så går den till |
+|---|---|
+| Duell | Tavlan vänds fram i 3 s och bort i 7 s, fem gånger. Ett skott per gång. |
+| Snabbserier | Tre moment med 5 skott på 20, 10 och 6 sekunder. Det piper när ett moment börjar. |
+| Fältstationer | Tre stationer med 2–4 figurer. Du ser figurerna i 5 s, sedan piper det och du har 8–10 s på dig. |
+| Gisslansituation | 12 scener dyker upp på olika ställen i 3,0 → 1,8 s: brottsling bakom gisslan, ibland bara en civil. Träff på brottslingen = 5/3/1 + upp till 5 i fartbonus. Gisslan eller civil = −10. |
+| Reaktionsspel | 20 tavlor dyker upp en i taget på slumpade ställen, allt kortare tid (1,6 → 0,9 s). Snabbare träff = fler poäng, max 10. |
+
+**Rörliga mål** startar också med START-tavlan:
+
+| Mål | Så går det till |
+|---|---|
+| Löpande tavla | En ringtavla springer över skärmen tio gånger, växelvis från vänster och höger (5 långsamma på 4 s, 5 snabba på 2,5 s). Ett skott per passage. Mellan passagerna visas träffen på en stillastående tavla. |
+| Tivoli | Ankor på tre rader i olika fart, 40 sekunder. En träffad anka kommer tillbaka nästa varv. |
+| Gatan | Brottslingar (svart, med pistol) och civila (blå) går förbi bakom två pelare, ibland två på en gång. Skott i pelarna fastnar. |
+
+Projektorn och kameran ligger någon tiondel efter. Ett skott på ett rörligt mål räknas därför
+mot var målet syntes `FORDROJNING_MS` (100 ms) tidigare. Hamnar träffarna genomgående bakom
+målet: öka värdet i `installningar.py`. Hamnar de framför: minska.
+
+### Poäng
+
+Håll musen över en målknapp i kontrollfönstret så visas reglerna. På projektorn står de på
+START-skärmen.
+
+| Mål | Poäng |
+|---|---|
+| Precisionstavla, Fyra tavlor, Duell, Snabbserier, Löpande tavla | Ringarna 1–10 (mitten 10). Duell: ett skott per vändning. Snabbserier: fem per moment. Löpande: ett per passage. Fler skott ger 0. |
+| Figurmål, Fältstationer | Zonerna 5 / 3 / 1 |
+| Fallplåtar | 1 per fälld plåt, och tiden tills alla ligger |
+| Gisslan, Gatan | Brottslingen 5 / 3 / 1, gisslan eller civil −10, pelare 0 |
+| Gisslansituation | Brottslingen 5 / 3 / 1 + fartbonus 0–5. Gisslan eller civil −10. |
+| Reaktionsspel | 1–10 efter hur snabbt du träffar |
+| Tivoli | Stor anka 1, mellanstor 2, liten 3 |
+
+### Målstorlek
+
+Med − och + (knapparna i kontrollfönstret eller tangenterna) blir alla mål mindre eller
+större, från 30 till 150 %. I ett kort rum gör mindre mål att det känns som att skjuta på
+längre håll. I spelen blir målen mindre men sprids fortfarande över hela skärmen. Storleken
+sparas i `sparat.json` och används nästa gång. Byte av storlek nollställer.
+
+Skott under pauser och nedräkningar räknas inte. Skott utöver det tillåtna antalet i ett
+moment ger 0. Tider, antal skott och antal tavlor ändrar du överst i varje klass i
+`ovningar.py`. Pipet stänger du av med `LJUDSIGNAL = False` i `installningar.py`.
 
 ## Så fungerar detekteringen
 
@@ -154,7 +217,9 @@ kameraupplösning, kameranummer med mera.
    som laser. Mitten av den största fläcken blir träffpunkten.
 4. Blixten syns i 2–3 kamerabilder. Ett nytt skott räknas först när blixten har
    slocknat och spärrtiden har gått.
-5. Om en stor del av bilden plötsligt blir röd (en lampa tänds, någon går förbi i röd
+5. När en övning byter bild (en tavla dyker upp eller försvinner) räknas inga skott
+   under en kvarts sekund (`VILA_VID_BILDBYTE_MS`), så att bildbytet inte tas för en blixt.
+6. Om en stor del av bilden plötsligt blir röd (en lampa tänds, någon går förbi i röd
    tröja) räknas det inte som skott. Bakgrunden lärs in på nytt.
 
 ## Felsökning
@@ -164,6 +229,7 @@ kameraupplösning, kameranummer med mera.
 | "Hittade ingen kamera" | Stäng andra program som använder kameran (Teams, Zoom, Kamera-appen). Ändra `KAMERA_INDEX`. |
 | Inga träffar | Titta på Topp-värdet när du skjuter och sänk tröskeln. Sänk kamerans exponering. Kontrollera att du träffar inom den gröna ramen. |
 | Falska träffar | Höj tröskeln eller minsta ljusstyrka. Ta bort röda lampor och föremål ur kamerabilden. DLP-projektorer kan ge färgflimmer i kameran: höj då tröskeln. |
+| Bomskott på den ljusa bakgrunden räknas inte | Bakgrunden är för ljus för kameran. Sänk kamerans exponering, eller gör `BAKGRUND` i `malen.py` mörkare (t.ex. `#c8c8c8`). |
 | Ett skott räknas två gånger | Öka spärrtiden. |
 | Träffen hamnar fel | Kalibrera om, med målfönstret i helskärm. Kameran får inte flyttas efter kalibreringen. |
 | Låg bildfrekvens på Pi:n (under 25 bilder/s) | Öka `FORHANDSVISNING_MS` till 100 i `installningar.py` och stäng andra program. |

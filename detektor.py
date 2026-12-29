@@ -30,6 +30,7 @@ class Traffdetektor:
         self.bakgrund = None        # rödhetens medelvärde över tid (flyttal)
         self.senaste_skott = -1e9   # tidpunkt för senaste skottet
         self.laser_synlig = False   # True så länge en blixt syns i bilden
+        self.vila_till = -1.0       # inga skott före den här tiden (se vila())
 
         # Sparas för visning i kontrollfönstret
         self.signal = 0             # starkaste röd-signalen i senaste bilden
@@ -39,6 +40,11 @@ class Traffdetektor:
     def nollstall_bakgrund(self):
         """Gör att bakgrunden lärs in på nytt från nästa bild."""
         self.bakgrund = None
+
+    def vila(self, tid, sekunder):
+        """Räkna inga skott på en stund, och lär in bakgrunden från varje bild under
+        tiden. Används när målbilden ändras mycket, t.ex. när en tavla dyker upp."""
+        self.vila_till = tid + sekunder
 
     def analysera(self, bild, tid):
         """
@@ -58,6 +64,13 @@ class Traffdetektor:
         # Första bilden (eller ny bildstorlek): lär in bakgrunden och vänta
         if bakgrund is None or bakgrund.shape != rodhet.shape:
             self.bakgrund = rodhet.astype(np.float32)
+            return None
+
+        # Målbilden har nyss ändrats: följ med i den nya bilden och vänta
+        if tid < self.vila_till:
+            self.bakgrund = rodhet.astype(np.float32)
+            self.laser_synlig = False
+            self.signal = 0
             return None
 
         # 2. Hur mycket rödare än bakgrunden är varje pixel?
