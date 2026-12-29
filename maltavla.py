@@ -4,7 +4,7 @@ på en Tkinter-canvas (det fönster som projektorn visar).
 
 Själva målen (precisionstavla, figurmål, fallplåtar …) finns i malen.py,
 övningarna med moment och reaktionsspelet i ovningar.py och de rörliga målen
-i rorliga.py.
+i rorliga.py. Menyn där man väljer mål genom att skjuta finns i meny.py.
 
 Träffar sparas i normaliserade målkoordinater (u, v mellan 0 och 1), så
 att de hamnar rätt även om fönstret byter storlek eller går till helskärm.
@@ -14,13 +14,19 @@ import time
 
 from installningar import LJUDSIGNAL
 
-from malen import (BAKGRUND, FASTA_MAL, malstorlek, KONTUR, SENASTE_TRAFF, TAVLA_SVART, TEXT,  # noqa: F401
-                   TEXT_SVAG, TRAFF, berakna_poang)
+from malen import (BAKGRUND, FASTA_MAL, malstorlek, SENASTE_TRAFF, TEXT, TEXT_SVAG,  # noqa: F401
+                   TYPSNITT, berakna_poang, rita_traff)
+import meny
 from ovningar import OVNINGAR
 from rorliga import RORLIGA_MAL
+from topplista import GAST, MAX_NAMN, Topplista
+from vs import VsMatch
 
 # Alla mål i den ordning knappen "Byt mål" går igenom dem
 ALLA_MAL = FASTA_MAL + OVNINGAR + RORLIGA_MAL
+
+# Numren på de mål som har en topplista (de som har ett slut)
+MED_TOPPLISTA = [nr for nr, mal in enumerate(ALLA_MAL) if hasattr(mal, "resultat")]
 
 # Kalibreringen visas alltid som vit ram på svart, så att hörnen syns tydligt i kameran
 KALIB_BAKGRUND = "#000000"
@@ -29,12 +35,22 @@ KALIB_SVAG = "#9aa0a6"
 
 
 class Maltavla:
-    def __init__(self, canvas):
+    def __init__(self, canvas, lista=None):
         self.canvas = canvas
         self.traffar = []             # lista med (u, v, poäng)
         self.tider = []               # tidpunkt för varje träff (för tidtagning)
         self.mal_nr = 0               # vilket mål i ALLA_MAL som visas
         self.kalibrering_steg = None  # None = visa målet, 0–3 = vilket hörn som ska klickas
+        self.lista = lista or Topplista()
+        self.vy = None                # None = målet, annars menyn som visas (se visa_vy)
+        self.fore_topplista = None    # vyn som topplistan öppnades från
+        self.topp_nr = MED_TOPPLISTA[0]   # vilket måls topplista som visas
+        self.nytt_namn = ""           # namnet som skjuts in
+        self.namn_till = "skytt"      # vyn som bad om ett nytt namn: "skytt" eller "vs_skytt"
+        self.vs = None                # pågående VS (VsMatch), annars None
+        self.vs_skyttar = []          # skyttar som hittills valts till en ny VS
+        self.senaste_post = None      # omgången som just avslutades, om den kom med på listan
+        self.bildbyte = False         # en meny öppnades/stängdes: detektorn vilar en stund
 
     @property
     def mal(self):
@@ -53,12 +69,21 @@ class Maltavla:
         tid = time.monotonic() if tid is None else tid
         bredd, hojd = self.storlek()
         x, y = u * bredd, v * hojd
+        if self.skott_i_meny(x, y, bredd, hojd):
+            return None
         fore_skott = getattr(self.mal, "fore_skott", None)   # bara övningarna har den
         if fore_skott:
             svar = fore_skott(x, y, bredd, hojd, tid)
+            if svar == "starta" and self.vs and self.mal.lage == "klar":
+                self.vs_vidare()
+                return None
             if svar == "starta":
                 self.nollstall()
-                self.mal.starta(time.monotonic())
+                if self.vs:
+                    self.lista.satt_skytt(self.vs.namn)   # om någon har bytt skytt emellan
+                    self.vs.starta(self.mal, time.monotonic())
+                else:
+                    self.mal.starta(time.monotonic())
                 self.rita()
                 return None
             if svar == "ignorera":
@@ -69,7 +94,185 @@ class Maltavla:
         self.rita()
         return poang
 
+    @property
+    def pagar(self):
+        """True medan en övning pågår. Då döljs knapparna, så att ingen råkar träffa dem."""
+        return getattr(self.mal, "lage", None) == "igang"
+
+    def topp_knapp_syns(self):
+        return self.vy is None and not self.pagar and hasattr(self.mal, "resultat")
+
+    def visa_vy(self, vy):
+        """Byter vy: None (målet), "meny", "topplista", "skytt", "namn",
+        "vs_skytt", "vs_spel" eller "vs_resultat"."""
+        self.vy = vy
+        self.bildbyte = True
+        self.rita()
+
+    def visa_topplista(self):
+        """Visar topplistan för målet som är valt, eller det första som har en lista."""
+        self.fore_topplista = self.vy
+        self.topp_nr = self.mal_nr if self.mal_nr in MED_TOPPLISTA else MED_TOPPLISTA[0]
+        self.visa_vy("topplista")
+
+    def satt_skytt(self, namn):
+        self.lista.satt_skytt(namn)
+        # Valde man skytt först efteråt? Då får gästens nya resultat rätt namn.
+        if self.senaste_post and self.senaste_post["namn"] == GAST:
+            self.senaste_post["namn"] = self.lista.skytt
+            self.lista.spara()
+
+    def skott_i_meny(self, x, y, bredd, hojd):
+        """Tar hand om skott på menyerna. Returnerar True om skottet inte gäller målet."""
+        if self.vy is None:
+            if not self.pagar and meny.i_meny_knapp(x, y, bredd, hojd):
+                self.visa_vy("meny")
+            elif self.topp_knapp_syns() and meny.i_topp_knapp(x, y, bredd, hojd):
+                self.visa_topplista()
+            else:
+                return False
+            return True
+        rutor = {"meny": lambda: meny.rutor(len(ALLA_MAL), bredd, hojd),
+                 "topplista": lambda: meny.topplista_rutor(bredd, hojd),
+                 "skytt": lambda: meny.skytt_rutor(self.lista.skyttar, bredd, hojd),
+                 "vs_skytt": lambda: meny.skytt_rutor(self.vs_valbara(), bredd, hojd),
+                 "vs_spel": lambda: meny.spel_rutor(MED_TOPPLISTA, bredd, hojd),
+                 "vs_resultat": lambda: meny.vs_resultat_rutor(bredd, hojd),
+                 "namn": lambda: meny.bokstav_rutor(bredd, hojd)}[self.vy]()
+        val = meny.vilken_ruta(x, y, rutor)
+        if val is not None:   # mellan rutorna händer ingenting
+            getattr(self, "val_i_" + self.vy)(val)
+        return True
+
+    def val_i_meny(self, val):
+        if val == meny.TILLBAKA:
+            self.visa_vy(None)
+        elif val == meny.TOPPLISTA:
+            self.visa_topplista()
+        elif val == meny.SKYTT:
+            self.visa_vy("skytt")
+        elif val == meny.VS:
+            self.borja_vs()
+        else:
+            self.valj_mal(val)
+            self.bildbyte = True
+
+    def val_i_topplista(self, val):
+        if val == meny.TILLBAKA:
+            self.visa_vy(self.fore_topplista)
+            return
+        i = MED_TOPPLISTA.index(self.topp_nr) + (1 if val == meny.NASTA else -1)
+        self.topp_nr = MED_TOPPLISTA[i % len(MED_TOPPLISTA)]
+        self.visa_vy("topplista")
+
+    def val_i_skytt(self, val):
+        if val == meny.NY:
+            self.fraga_namn("skytt")
+            return
+        if val != meny.TILLBAKA:
+            self.satt_skytt(val)
+        self.visa_vy("meny")
+
+    def fraga_namn(self, till):
+        self.nytt_namn = ""
+        self.namn_till = till
+        self.visa_vy("namn")
+
+    def val_i_namn(self, val):
+        if val == meny.TILLBAKA or (val == meny.KLAR and not self.nytt_namn):
+            self.visa_vy(self.namn_till)
+        elif val == meny.KLAR and self.namn_till == "vs_skytt":
+            self.valj_vs_skytt(self.nytt_namn.capitalize())
+        elif val == meny.KLAR:
+            self.satt_skytt(self.nytt_namn.capitalize())
+            self.visa_vy("meny")
+        else:
+            self.nytt_namn = (self.nytt_namn[:-1] if val == meny.RADERA
+                              else (self.nytt_namn + val)[:MAX_NAMN])
+            self.visa_vy("namn")
+
+    # ------------------------------------------------------------------
+    # VS: två skyttar mot varandra (se vs.py)
+    # ------------------------------------------------------------------
+    def borja_vs(self):
+        """Öppnar valet av skyttar. En pågående VS avslutas först när ett nytt spel väljs."""
+        self.vs_skyttar = []
+        self.visa_vy("vs_skytt")
+
+    def vs_valbara(self):
+        return [n for n in self.lista.skyttar if n not in self.vs_skyttar]
+
+    def valj_vs_skytt(self, namn):
+        namn = self.lista.registrera(namn)
+        if namn not in self.vs_skyttar:   # man kan inte möta sig själv
+            self.vs_skyttar.append(namn)
+        if len(self.vs_skyttar) == 2:
+            self.vs = VsMatch(self.vs_skyttar)
+            self.visa_vy("vs_spel")
+        else:
+            self.visa_vy("vs_skytt")
+
+    def val_i_vs_skytt(self, val):
+        if val == meny.NY:
+            self.fraga_namn("vs_skytt")
+        elif val != meny.TILLBAKA:
+            self.valj_vs_skytt(val)
+        elif self.vs_skyttar:
+            self.vs_skyttar.pop()
+            self.visa_vy("vs_skytt")
+        else:
+            self.visa_vy("meny")
+
+    def val_i_vs_spel(self, val):
+        if val != meny.TILLBAKA:
+            self.starta_vs_match(val)
+        elif self.vs.avgjord:
+            self.visa_vy("vs_resultat")
+        else:
+            self.vs = None
+            self.vs_skyttar.pop()
+            self.visa_vy("vs_skytt")
+
+    def val_i_vs_resultat(self, val):
+        if val == meny.RETUR:
+            self.starta_vs_match(self.vs.mal_nr)
+        elif val == meny.BYT_SPEL:
+            self.visa_vy("vs_spel")
+        else:
+            self.vs = None
+            self.nollstall()
+            self.visa_vy("meny")
+
+    def starta_vs_match(self, nr):
+        self.vs.ny_match(nr)
+        self.mal_nr = nr
+        self.vs_tur()
+
+    def vs_tur(self):
+        """Visar START för den som står på tur."""
+        self.nollstall()
+        self.lista.satt_skytt(self.vs.namn)
+        self.visa_vy(None)
+
+    def vs_vidare(self):
+        """NÄSTA-knappen när en omgång är klar."""
+        if self.vs.avgjord:
+            self.visa_vy("vs_resultat")
+        else:
+            self.vs.tur = 1
+            self.vs_tur()
+
+    def spara_resultat(self):
+        """Anropas när en övning just blev klar."""
+        if self.vs:
+            self.vs.registrera(*self.mal.vs_resultat(self.traffar))
+        varde = self.mal.resultat(self.traffar)
+        if varde is not None:
+            self.senaste_post = self.lista.lagg_till(self.mal, varde, malstorlek())
+
     def nollstall(self):
+        self.vy = None
+        self.senaste_post = None
         self.traffar.clear()
         self.tider.clear()
         if hasattr(self.mal, "nollstall"):
@@ -80,16 +283,21 @@ class Maltavla:
         """Driver övningarna med tidtagning. Anropas ca 25 gånger per sekund.
         Returnerar True om målbilden just ändrades mycket (t.ex. en tavla dök upp)."""
         mal = self.mal
-        if not hasattr(mal, "tick"):
-            return False
-        if mal.tick(nu):
+        menybyte, self.bildbyte = self.bildbyte, False
+        if self.vy or not hasattr(mal, "tick"):
+            return menybyte
+        pagick = self.pagar
+        rita_om = mal.tick(nu)
+        if pagick and mal.lage == "klar":
+            self.spara_resultat()
+        if rita_om:
             self.rita()
         if mal.pip:
             mal.pip = False
             if LJUDSIGNAL:
                 self.canvas.bell()
         byte, mal.bildbyte = mal.bildbyte, False
-        return byte
+        return byte or menybyte
 
     def byt_mal(self):
         """Går till nästa mål och nollställer (poängen räknas olika per mål)."""
@@ -98,6 +306,7 @@ class Maltavla:
     def valj_mal(self, nr):
         """Byter till mål nummer `nr` i ALLA_MAL och nollställer."""
         self.mal_nr = nr % len(ALLA_MAL)
+        self.vs = None   # en pågående VS avbryts
         self.nollstall()
 
     def summa(self):
@@ -115,10 +324,41 @@ class Maltavla:
             return
         if self.kalibrering_steg is not None:
             self.rita_kalibrering(bredd, hojd)
+        elif self.vy == "meny":
+            meny.rita_meny(c, bredd, hojd, [mal.namn for mal in ALLA_MAL], self.mal_nr,
+                           self.lista.skytt)
+        elif self.vy == "topplista":
+            mal = ALLA_MAL[self.topp_nr]
+            meny.rita_topplista(c, bredd, hojd, mal, self.lista.poster(mal), self.senaste_post)
+        elif self.vy == "skytt":
+            meny.rita_skyttar(c, bredd, hojd, self.lista.skyttar, self.lista.skytt)
+        elif self.vy == "vs_skytt":
+            meny.rita_skyttar(c, bredd, hojd, self.vs_valbara(), None,
+                              rubrik=f"VS  ·  Skytt {len(self.vs_skyttar) + 1}",
+                              hjalp=f"Vem möter {self.vs_skyttar[0]}?" if self.vs_skyttar
+                              else "Skjut på ett namn")
+        elif self.vy == "vs_spel":
+            meny.rita_vs_spel(c, bredd, hojd, [mal.namn for mal in ALLA_MAL], MED_TOPPLISTA,
+                              self.vs.skyttar)
+        elif self.vy == "vs_resultat":
+            meny.rita_vs_resultat(c, bredd, hojd, self.vs, ALLA_MAL[self.vs.mal_nr].namn)
+        elif self.vy == "namn":
+            meny.rita_bokstaver(c, bredd, hojd, self.nytt_namn)
         else:
+            if hasattr(self.mal, "klar_text"):
+                self.mal.klar_text = ("START" if not self.vs else
+                                      "RESULTAT" if self.vs.avgjord else "NÄSTA")
             self.mal.rita(c, bredd, hojd, self.traffar)
+            if self.vs and self.mal.lage == "start":
+                c.create_text(bredd / 2, hojd * 0.045, text=self.vs.rubrik(), fill=SENASTE_TRAFF,
+                              font=(TYPSNITT, -int(hojd / 24), "bold"))
             self.rita_traffar(bredd, hojd)
             self.rita_resultat(bredd, hojd)
+            if not self.pagar:
+                meny.rita_meny_knapp(c, bredd, hojd)
+            if self.topp_knapp_syns():
+                plats = self.senaste_post and self.lista.plats(self.mal, self.senaste_post)
+                meny.rita_topp_knapp(c, bredd, hojd, plats)
 
     def rita_traffar(self, bredd, hojd):
         c = self.canvas
@@ -129,17 +369,13 @@ class Maltavla:
         for i in index:
             u, v, _ = self.traffar[i]
             x, y = u * bredd, v * hojd
-            if i == senaste:   # senaste träffen: större och grön
-                c.create_oval(x - r * 1.4, y - r * 1.4, x + r * 1.4, y + r * 1.4,
-                              fill=SENASTE_TRAFF, outline=KONTUR, width=2)
-            else:
-                c.create_oval(x - r, y - r, x + r, y + r, fill=TRAFF, outline=TAVLA_SVART)
+            rita_traff(c, x, y, r, i == senaste)
 
     def rita_resultat(self, bredd, hojd):
         c = self.canvas
         marginal = hojd * 0.03
-        liten = ("Helvetica", -int(hojd / 28))
-        stor = ("Helvetica", -int(hojd / 9), "bold")
+        liten = (TYPSNITT, -int(hojd / 28))
+        stor = (TYPSNITT, -int(hojd / 9), "bold")
         antal = len(self.traffar)
 
         # Vänster hörn: totalsumma, antal skott och senaste poäng
@@ -148,25 +384,30 @@ class Maltavla:
         y += hojd / 22
         c.create_text(marginal, y, anchor="nw", text=str(self.summa()), fill=TEXT, font=stor)
         y += hojd / 7
-        c.create_text(marginal, y, anchor="nw", text=f"Skott: {antal}", fill=TEXT, font=liten)
+        c.create_text(marginal, y, anchor="nw", text=f"{antal} skott", fill=TEXT_SVAG, font=liten)
         if antal:
-            y += hojd / 22
-            c.create_text(marginal, y, anchor="nw",
-                          text=f"Senaste: {self.traffar[-1][2]}", fill=SENASTE_TRAFF, font=liten)
+            y += hojd / 20
+            c.create_text(marginal, y, anchor="nw", text=f"Senaste {self.traffar[-1][2]}",
+                          fill=SENASTE_TRAFF, font=(*liten, "bold"))
 
         # Höger hörn: poäng per skott (de senaste, så många som får plats)
         max_rader = 10 if bredd / hojd >= 1.5 else 5
         forsta = max(0, antal - max_rader)
         y = marginal
+        if antal:
+            c.create_text(bredd - marginal, y, anchor="ne", text="SKOTT", fill=TEXT_SVAG, font=liten)
+            y += hojd / 18
         for nummer in range(forsta + 1, antal + 1):
             poang = self.traffar[nummer - 1][2]
             farg = SENASTE_TRAFF if nummer == antal else TEXT
-            c.create_text(bredd - marginal, y, anchor="ne",
-                          text=f"Skott {nummer}:  {poang:>2}", fill=farg, font=liten)
-            y += hojd / 22
+            c.create_text(bredd - marginal, y, anchor="ne", text=str(poang), fill=farg,
+                          font=(*liten, "bold"))
+            c.create_text(bredd - marginal - hojd * 0.08, y, anchor="ne", text=str(nummer),
+                          fill=TEXT_SVAG, font=liten)
+            y += hojd / 21
 
         # Nederkant: målets namn till vänster, målets egen info i mitten
-        namn = self.mal.namn
+        namn = f"{self.mal.namn}  ·  {self.lista.skytt}"
         if malstorlek() != 1.0:
             namn += f"  ·  målstorlek {malstorlek():.0%}"
         c.create_text(marginal, hojd - marginal, anchor="sw", text=namn,
@@ -174,7 +415,7 @@ class Maltavla:
         info = self.mal.info(self.traffar, self.tider, bredd, hojd)
         if info:
             c.create_text(bredd / 2, hojd - marginal, anchor="s", text=info,
-                          fill=TEXT, font=("Helvetica", -int(hojd / 20), "bold"))
+                          fill=TEXT, font=(TYPSNITT, -int(hojd / 20), "bold"))
 
     def rita_kalibrering(self, bredd, hojd):
         """Visar en vit ram längs bildens kant så att hörnen syns i kameran."""
@@ -193,9 +434,9 @@ class Maltavla:
             aktiv = i == self.kalibrering_steg
             c.create_text(tx, ty, text=str(i + 1),
                           fill="#00ff66" if aktiv else KALIB_SVAG,
-                          font=("Helvetica", -int(hojd / (8 if aktiv else 14)), "bold"))
+                          font=(TYPSNITT, -int(hojd / (8 if aktiv else 14)), "bold"))
 
         c.create_text(bredd / 2, hojd / 2, fill=KALIB_RAM, justify="center",
-                      font=("Helvetica", -int(hojd / 22)),
+                      font=(TYPSNITT, -int(hojd / 22)),
                       text="KALIBRERING\n\nKlicka på hörnen i kamerabilden\n"
                            f"(nu: hörn {self.kalibrering_steg + 1})")

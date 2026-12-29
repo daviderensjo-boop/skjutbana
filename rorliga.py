@@ -9,27 +9,31 @@ Projektorn och kameran ligger någon tiondel efter verkligheten. När ett skott
 kommer räknas det därför mot var målet SYNTES när du sköt, alltså
 FORDROJNING_MS tidigare (ställs in i installningar.py).
 
-Samma färgregel som i malen.py: rita aldrig rött, orange, gult, brunt eller lila.
+Samma färgregel som i malen.py: rita aldrig rött, orange, gult, brunt eller lila,
+och inga stora ljusa ytor.
 """
 
 import math
 import random
 
 from installningar import FORDROJNING_MS
-from malen import (GISSLAN_STRAFF, malstorlek, SENASTE_TRAFF, TAVLA_SVART, TEXT, TRAFF, berakna_poang,
-                   figur_poang, i_figur, rita_civil, rita_figur, rita_ringtavla)
+from malen import (BAKGRUND, GISSLAN_STRAFF, malstorlek, SENASTE_TRAFF, SKUGGA, MALFARG, TEXT,
+                   TYPSNITT, YTA, berakna_poang, figur_poang, i_figur, rita_civil, rita_figur,
+                   rita_ringtavla, rita_traff)
 from ovningar import INAKTIV, Fas, Ovning, summa
 
 FORDROJNING = FORDROJNING_MS / 1000
-SKENA = "#a0a0a0"       # skenor och stolpar
-PELARE_FARG = "#8c8c8c"
-PELARE_KANT = "#6e6e6e"
+SKENA = "#4a5866"       # skenor och stolpar
+PELARE_FARG = "#34434f"
+PELARE_KANT = "#1f2a34"
+VATTEN = "#1d4668"
+VINGE = "#3a4a59"
 
 
 def rita_poangtext(c, x, y, p, storlek):
     """Skriver t.ex. "+3" eller "−10" vid en träff."""
     c.create_text(x, y, text=f"{p:+d}".replace("-", "−"),
-                  fill=SENASTE_TRAFF if p > 0 else TEXT, font=("Helvetica", -int(storlek), "bold"))
+                  fill=SENASTE_TRAFF if p > 0 else TEXT, font=(TYPSNITT, -int(storlek), "bold"))
 
 
 # ----------------------------------------------------------------------
@@ -64,11 +68,7 @@ class LopandeTavla(Ovning):
         return x, hojd * 0.58, r
 
     def rita_markering(self, c, x, y, r, senaste):
-        if senaste:
-            c.create_oval(x - r * 1.4, y - r * 1.4, x + r * 1.4, y + r * 1.4,
-                          fill=SENASTE_TRAFF, outline="#ffffff", width=2)
-        else:
-            c.create_oval(x - r, y - r, x + r, y + r, fill=TRAFF, outline=TAVLA_SVART)
+        rita_traff(c, x, y, r, senaste)
 
     def rita_mal(self, c, bredd, hojd, traffar):
         prick = max(3, min(bredd, hojd) / 90 * max(0.5, malstorlek()))
@@ -89,7 +89,7 @@ class LopandeTavla(Ovning):
         else:
             return
         cx, cy, R = bredd / 2, hojd * 0.58, 0.3 * min(bredd, hojd) * max(0.6, malstorlek())
-        rita_ringtavla(c, cx, cy, R, fyllning=TAVLA_SVART if self.lage == "klar" else INAKTIV)
+        rita_ringtavla(c, cx, cy, R, fyllning=MALFARG if self.lage == "klar" else INAKTIV)
         med_traff = [fas for fas in visa if fas.data["traff"]]
         for n, fas in enumerate(med_traff):
             dx, dy, _ = fas.data["traff"]
@@ -116,7 +116,7 @@ class LopandeTavla(Ovning):
 # ----------------------------------------------------------------------
 # Tivoli: ankor på tre rader
 # ----------------------------------------------------------------------
-def rita_anka(c, x, y, s, riktning, fyllning=TAVLA_SVART):
+def rita_anka(c, x, y, s, riktning, fyllning=MALFARG):
     """En anka med mittpunkt (x, y), längd s, som tittar åt `riktning` (1 = höger)."""
     d = riktning
 
@@ -128,13 +128,16 @@ def rita_anka(c, x, y, s, riktning, fyllning=TAVLA_SVART):
     c.create_polygon(*p(-0.42, -0.05), *p(-0.64, -0.3), *p(-0.36, -0.2), fill=fyllning)   # stjärt
     c.create_polygon(*p(0.12, -0.18), *p(0.42, -0.24), *p(0.42, -0.45), *p(0.2, -0.42),
                      fill=fyllning)                                                        # hals
+    vx, vy = p(-0.08, -0.02)
+    c.create_arc(vx - 0.24 * s, vy - 0.17 * s, vx + 0.24 * s, vy + 0.17 * s, start=180, extent=180,
+                 style="arc", outline=VINGE, width=max(1, int(s / 25)))                    # vinge
     hx, hy = p(0.32, -0.42)
     hr = 0.17 * s
     c.create_oval(hx - hr, hy - hr, hx + hr, hy + hr, fill=fyllning, outline="")          # huvud
     c.create_polygon(*p(0.44, -0.47), *p(0.68, -0.4), *p(0.44, -0.35), fill=fyllning)     # näbb
     ox, oy = p(0.36, -0.46)
     o = max(1.5, 0.03 * s)
-    c.create_oval(ox - o, oy - o, ox + o, oy + o, fill="#d8d8d8", outline="")              # öga
+    c.create_oval(ox - o, oy - o, ox + o, oy + o, fill=BAKGRUND, outline="")              # öga
 
 
 def i_anka(px, py, x, y, s, riktning):
@@ -190,7 +193,10 @@ class Tivoli(Ovning):
             return
         for yf, sf, *_ in self.RADER:   # skenorna under raderna
             y = (yf + 0.55 * sf * malstorlek()) * hojd
-            c.create_line(0, y, bredd, y, fill=SKENA, width=3)
+            vagor = [0, y + hojd * 0.045, 0, y]
+            for k in range(1, 32):
+                vagor += [bredd * k / 32, y + (hojd * 0.014 if k % 2 else 0)]
+            c.create_polygon(vagor + [bredd, y, bredd, y + hojd * 0.045], fill=VATTEN, outline="")
         for _, x, y, s, riktning, _ in self.ankor(f, self.nu, bredd, hojd):
             rita_anka(c, x, y, s, riktning)
         for i in self.synliga_traffar(traffar):
@@ -216,7 +222,7 @@ class Tivoli(Ovning):
 class Gatan(Ovning):
     namn = "Gatan"
     poangregler = "Brottslingen: zon 5, 3 eller 1. Civil −10. Skott i en pelare fastnar och ger 0."
-    beskrivning = ("Personer går förbi bakom två pelare. Svart med pistol = brottsling: skjut! "
+    beskrivning = ("Personer går förbi bakom två pelare. Grå med pistol = brottsling: skjut! "
                    "Blå = civil: skjut inte (−10). Brottslingen ger 5/3/1 beroende på var du "
                    "träffar. Skott i pelarna fastnar.")
     ANTAL = 8
@@ -273,8 +279,37 @@ class Gatan(Ovning):
         y0, y1 = hojd * 0.62 - 0.48 * sk, hojd * 0.62 + 0.5 * sk
         return [(bredd * m - 0.3 * sk, y0, bredd * m + 0.3 * sk, y1) for m in self.PELARE]
 
+    # Husen i bakgrunden: (vänsterkant, högerkant, tak) som andel av skärmens bredd och höjd
+    HUS = [(0.0, 0.13, 0.40), (0.13, 0.27, 0.30), (0.27, 0.42, 0.44), (0.42, 0.57, 0.34),
+           (0.57, 0.73, 0.42), (0.73, 0.88, 0.29), (0.88, 1.0, 0.38)]
+
+    def rita_gata(self, c, bredd, hojd):
+        mark = hojd * 0.62 + 0.42 * self.skala(bredd, hojd)
+        for x0, x1, tak in self.HUS:
+            c.create_rectangle(x0 * bredd, tak * hojd, x1 * bredd, mark, fill=YTA, outline=BAKGRUND,
+                               width=2)
+            for rad in range(3):
+                for kol in range(3):
+                    fx = (x0 + (x1 - x0) * (0.18 + 0.25 * kol)) * bredd
+                    fy = (tak + 0.04 + 0.085 * rad) * hojd
+                    c.create_rectangle(fx, fy, fx + 0.14 * (x1 - x0) * bredd, fy + 0.045 * hojd,
+                                       fill=BAKGRUND, outline="")
+        c.create_rectangle(0, mark, bredd, mark + hojd * 0.05, fill=SKUGGA, outline="")
+
+    def rita_pelare(self, c, x0, y0, x1, y1):
+        c.create_rectangle(x0, y0, x1, y1, fill=PELARE_FARG, outline=PELARE_KANT, width=2)
+        rader = 8   # tegelmönster
+        h = (y1 - y0) / rader
+        for rad in range(rader):
+            y = y0 + rad * h
+            c.create_line(x0, y, x1, y, fill=PELARE_KANT)
+            for andel in ((0.33, 0.67) if rad % 2 else (0.17, 0.5, 0.83)):
+                x = x0 + andel * (x1 - x0)
+                c.create_line(x, y, x, y + h, fill=PELARE_KANT)
+
     def rita_mal(self, c, bredd, hojd, traffar):
         f = self.fas
+        self.rita_gata(c, bredd, hojd)
         if f is not None and f.typ == "skjut":
             sk = self.skala(bredd, hojd)
             for g in f.data["gangare"]:
@@ -289,9 +324,9 @@ class Gatan(Ovning):
                     d = g["riktning"]   # pistolen pekar framåt
                     x0, x1 = x + d * 0.2 * sk, x + d * 0.38 * sk
                     c.create_rectangle(min(x0, x1), y - 0.04 * sk, max(x0, x1), y - 0.01 * sk,
-                                       fill=TAVLA_SVART, outline="")
+                                       fill=MALFARG, outline="")
         for x0, y0, x1, y1 in self.pelare(bredd, hojd):
-            c.create_rectangle(x0, y0, x1, y1, fill=PELARE_FARG, outline=PELARE_KANT, width=2)
+            self.rita_pelare(c, x0, y0, x1, y1)
         for i in self.synliga_traffar(traffar):
             u, v, p = traffar[i]
             if p:

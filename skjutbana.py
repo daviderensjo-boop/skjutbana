@@ -12,6 +12,7 @@ Två fönster öppnas:
 Tangenter (fungerar i båda fönstren):
     R    nollställ        K    kalibrera (tryck igen för att avbryta)
     M    byt mål          − / +  mindre / större mål
+    T    topplista        V    starta VS (två skyttar mot varandra)
     F11  helskärm         Esc  avbryt kalibrering / lämna helskärm
 
 Filer:
@@ -23,6 +24,9 @@ Filer:
     malen.py          måltyperna (precisionstavla, figurmål, fallplåtar …)
     ovningar.py       övningar med moment (duell, snabbserier …) och reaktionsspel
     rorliga.py        rörliga mål (löpande tavla, tivoli, gatan)
+    meny.py           menyn på duken: välj mål genom att skjuta
+    topplista.py      sparar de bästa resultaten och skyttarnas namn
+    vs.py             två skyttar mot varandra
     utseende.py       färger, typsnitt och knappar i kontrollfönstret
 """
 
@@ -41,13 +45,18 @@ import installningar as inst
 from detektor import Traffdetektor
 from kalibrering import HORN_NAMN, Kalibrering, ar_giltiga_horn
 from kamera import Kameratrad, forsta_bilden, oppna_kamera
-from malen import malstorlek, satt_malstorlek
+from malen import FASTA_MAL, malstorlek, satt_malstorlek
 from maltavla import ALLA_MAL, BAKGRUND, Maltavla
+from ovningar import OVNINGAR
+from rorliga import RORLIGA_MAL
+from topplista import MAX_NAMN, Topplista
 import utseende as ui
 
 MAPP = os.path.dirname(os.path.abspath(__file__))
 KALIBRERINGSFIL = os.path.join(MAPP, inst.KALIBRERINGSFIL)
 SPARFIL = os.path.join(MAPP, "sparat.json")   # sådant som ändras i programmet, t.ex. målstorlek
+
+TOPPLISTAFIL = os.path.join(MAPP, "topplista.json")
 
 
 def las_sparat():
@@ -125,16 +134,16 @@ class Skjutbana:
         self.bygg_malfonster()
 
         # Tangenter som fungerar i alla fönster
-        for tangent in ("<Key-r>", "<Key-R>"):
-            rot.bind_all(tangent, lambda e: self.nollstall())
-        for tangent in ("<Key-k>", "<Key-K>"):
-            rot.bind_all(tangent, lambda e: self.vaxla_kalibrering())
-        for tangent in ("<Key-plus>", "<KP_Add>"):
-            rot.bind_all(tangent, lambda e: self.andra_storlek(+0.1))
-        for tangent in ("<Key-minus>", "<KP_Subtract>"):
-            rot.bind_all(tangent, lambda e: self.andra_storlek(-0.1))
-        for tangent in ("<Key-m>", "<Key-M>"):
-            rot.bind_all(tangent, lambda e: self.byt_mal())
+        for tangenter, funktion in (
+                (("<Key-r>", "<Key-R>"), self.nollstall),
+                (("<Key-k>", "<Key-K>"), self.vaxla_kalibrering),
+                (("<Key-plus>", "<KP_Add>"), lambda: self.andra_storlek(+0.1)),
+                (("<Key-minus>", "<KP_Subtract>"), lambda: self.andra_storlek(-0.1)),
+                (("<Key-m>", "<Key-M>"), self.byt_mal),
+                (("<Key-t>", "<Key-T>"), self.vaxla_topplista),
+                (("<Key-v>", "<Key-V>"), self.borja_vs)):
+            for tangent in tangenter:
+                rot.bind_all(tangent, lambda e, funktion=funktion: self.tangent(e, funktion))
         rot.bind_all("<F11>", lambda e: self.vaxla_helskarm())
         rot.bind_all("<Escape>", lambda e: self.escape())
 
@@ -158,7 +167,8 @@ class Skjutbana:
         # Överst: titel och statusbricka
         topp = tk.Frame(rot, bg=ui.BG)
         topp.pack(fill="x", padx=16, pady=(14, 4))
-        tk.Label(topp, text="◎  Skjutbana", bg=ui.BG, fg=ui.TEXT,
+        ui.logga(topp).pack(side="left", padx=(0, 10))
+        tk.Label(topp, text="Skjutbana", bg=ui.BG, fg=ui.TEXT,
                  font=ui.typsnitt(17, "bold")).pack(side="left")
         self.bricka = tk.Label(topp, font=ui.typsnitt(10, "bold"), padx=12, pady=4)
         self.bricka.pack(side="right")
@@ -235,7 +245,21 @@ class Skjutbana:
         hoger.pack(side="left", fill="both", expand=True, anchor="n")
 
         res = ui.kort(hoger, "Resultat", fill="x", padx=6, pady=6)
-        self.resultat = tk.Label(res, bg=ui.KORT, fg=ui.TEXT, font=ui.typsnitt(38, "bold"))
+        skyttrad = tk.Frame(res, bg=ui.KORT)
+        skyttrad.pack(fill="x", pady=(4, 0))
+        tk.Label(skyttrad, text="Skytt", bg=ui.KORT, fg=ui.TEXT_SVAG,
+                 font=ui.typsnitt(11)).pack(side="left")
+        self.skyttnamn = tk.StringVar()
+        self.skyttfalt = tk.Entry(skyttrad, textvariable=self.skyttnamn, width=MAX_NAMN + 4,
+                                  bg=ui.FALT, fg=ui.TEXT, insertbackground=ui.TEXT, relief="flat",
+                                  highlightthickness=1, highlightbackground=ui.KORT_KANT,
+                                  highlightcolor=ui.ACCENT, font=ui.typsnitt(11))
+        self.skyttfalt.pack(side="left", padx=(10, 0), ipady=4)
+        self.skyttfalt.bind("<Return>", lambda e: self.rot.focus_set())   # sparas av FocusOut
+        self.skyttfalt.bind("<FocusOut>", lambda e: self.byt_skytt())
+        ui.Hjalptext([self.skyttfalt], "Den som skjuter. Namnet hamnar på topplistan. Det går också "
+                                       "att byta skytt på duken: MENY och sedan Skytt.")
+        self.resultat = tk.Label(res, bg=ui.KORT, fg=ui.TEXT, font=ui.typsnitt(44, "bold"))
         self.resultat.pack(anchor="w")
         self.skottinfo = tk.Label(res, bg=ui.KORT, fg=ui.TEXT_SVAG, font=ui.typsnitt(11))
         self.skottinfo.pack(anchor="w")
@@ -247,12 +271,20 @@ class Skjutbana:
         rutnat = tk.Frame(malkort, bg=ui.KORT)
         rutnat.pack(fill="x")
         rutnat.columnconfigure((0, 1, 2), weight=1, uniform="mal")
-        for nr, mal in enumerate(ALLA_MAL):
-            k = ui.Knapp(rutnat, mal.namn, lambda nr=nr: self.valj_mal(nr))
-            k.grid(row=nr // 3, column=nr % 3, sticky="ew", padx=2, pady=2)
-            if mal.poangregler:
-                ui.Hjalptext([k], f"{mal.namn}\n\nPoäng: {mal.poangregler}")
-            self.malknappar.append(k)
+        rad = 0
+        for rubrik, grupp in (("Fasta mål", FASTA_MAL), ("Övningar", OVNINGAR),
+                              ("Rörliga mål", RORLIGA_MAL)):   # samma ordning som ALLA_MAL
+            tk.Label(rutnat, text=rubrik, bg=ui.KORT, fg=ui.TEXT_SVAG, font=ui.typsnitt(9)).grid(
+                row=rad, column=0, columnspan=3, sticky="w", padx=2, pady=(6 if rad else 0, 0))
+            rad += 1
+            for i, mal in enumerate(grupp):
+                nr = len(self.malknappar)
+                k = ui.Knapp(rutnat, mal.namn, lambda nr=nr: self.valj_mal(nr))
+                k.grid(row=rad + i // 3, column=i % 3, sticky="ew", padx=2, pady=2)
+                if mal.poangregler:
+                    ui.Hjalptext([k], f"{mal.namn}\n\nPoäng: {mal.poangregler}")
+                self.malknappar.append(k)
+            rad += (len(grupp) + 2) // 3
 
         styr = ui.kort(hoger, "Styrning", fill="x", padx=6, pady=6)
         rad = tk.Frame(styr, bg=ui.KORT)
@@ -265,29 +297,35 @@ class Skjutbana:
         ui.Knapp(rad, "Helskärm", self.vaxla_helskarm,
                  tangent="F11").grid(row=1, column=0, sticky="ew", padx=2, pady=2)
 
+        ui.Knapp(rad, "Topplista", self.vaxla_topplista,
+                 tangent="T").grid(row=2, column=0, sticky="ew", padx=2, pady=2)
+        ui.Knapp(rad, "Töm topplista …",
+                 self.tom_topplista).grid(row=2, column=1, sticky="ew", padx=2, pady=2)
+
+        ui.Knapp(rad, "Starta VS – två skyttar mot varandra", self.borja_vs,
+                 tangent="V").grid(row=3, column=0, columnspan=2, sticky="ew", padx=2, pady=2)
+
         # Målstorlek: − 100 % +
-        storlek = tk.Frame(rad, bg=ui.FALT)
+        storlek = tk.Frame(rad, bg=ui.KORT)
         storlek.grid(row=1, column=1, sticky="nsew", padx=2, pady=2)
-        minus = ui.Knapp(storlek, "−", lambda: self.andra_storlek(-0.1))
-        minus.config(padx=12, anchor="center", font=ui.typsnitt(12, "bold"))
+        minus = ui.Knapp(storlek, "−", lambda: self.andra_storlek(-0.1), centrerad=True)
         minus.pack(side="left", fill="y")
-        plus = ui.Knapp(storlek, "+", lambda: self.andra_storlek(+0.1))
-        plus.config(padx=12, anchor="center", font=ui.typsnitt(12, "bold"))
+        plus = ui.Knapp(storlek, "+", lambda: self.andra_storlek(+0.1), centrerad=True)
         plus.pack(side="right", fill="y")
-        self.storlek_text = tk.Label(storlek, bg=ui.FALT, fg=ui.TEXT, font=ui.typsnitt(10))
+        self.storlek_text = tk.Label(storlek, bg=ui.KORT, fg=ui.TEXT, font=ui.typsnitt(10))
         self.storlek_text.pack(side="left", expand=True)
         ui.Hjalptext([self.storlek_text, minus, plus],
                      "Målstorlek (tangenterna − och +).\n\nGör målen mindre i ett kort rum, så "
                      "känns det som att skjuta på längre håll. Gäller alla mål och sparas till "
-                     "nästa gång. Byte av storlek nollställer.")
+                     "nästa gång. Byte av storlek nollställer och går inte att göra under en VS.")
         self.visa_storlek()
 
     def visa_storlek(self):
         self.storlek_text.config(text=f"Mål {malstorlek():.0%}")
 
     def andra_storlek(self, steg):
-        if self.klickade_horn is not None:
-            return   # inte under kalibrering
+        if self.klickade_horn is not None or self.tavla.vs:
+            return   # inte under kalibrering, och i VS ska båda ha lika stora mål
         fore = malstorlek()
         if satt_malstorlek(fore + steg) == fore:
             return
@@ -315,7 +353,7 @@ class Skjutbana:
 
         canvas = tk.Canvas(self.malfonster, bg=BAKGRUND, highlightthickness=0)
         canvas.pack(fill="both", expand=True)
-        self.tavla = Maltavla(canvas)
+        self.tavla = Maltavla(canvas, Topplista(TOPPLISTAFIL))
         # Rita om när fönstret ändrar storlek (t.ex. vid helskärm)
         canvas.bind("<Configure>", lambda e: self.tavla.rita())
         if inst.MUSKLICK_SKJUTER:
@@ -443,6 +481,8 @@ class Skjutbana:
                      bg=ui.ACCENT if senast else ui.FALT,
                      fg="#06140b" if senast else ui.TEXT,
                      font=ui.typsnitt(10, "bold")).pack(side="left", padx=(0, 4))
+        if self.rot.focus_get() is not self.skyttfalt:   # skriv inte över det som skrivs in
+            self.skyttnamn.set(self.tavla.lista.skytt)
         for nr, k in enumerate(self.malknappar):
             k.satt(stil="vald" if nr == self.tavla.mal_nr else "vanlig")
 
@@ -479,6 +519,41 @@ class Skjutbana:
         self.senaste_traff = None
         self.uppdatera_resultat()
         print("Nollställt.")
+
+    def tangent(self, event, funktion):
+        """Kortkommandon, men inte medan man skriver i ett textfält."""
+        if not isinstance(event.widget, tk.Entry):
+            funktion()
+
+    def byt_skytt(self):
+        if self.skyttnamn.get().strip() != self.tavla.lista.skytt:
+            self.tavla.satt_skytt(self.skyttnamn.get())
+            self.tavla.rita()
+        self.skyttnamn.set(self.tavla.lista.skytt)
+
+    def vaxla_topplista(self):
+        if self.klickade_horn is not None or self.tavla.pagar:
+            return   # inte under kalibrering eller mitt i en övning
+        if self.tavla.vy == "topplista":
+            self.tavla.visa_vy(None)
+        else:
+            self.tavla.visa_topplista()
+
+    def borja_vs(self):
+        if self.klickade_horn is None and not self.tavla.pagar:
+            self.tavla.borja_vs()
+
+    def tom_topplista(self):
+        """Tömmer listan som visas på duken, annars listan för det valda målet."""
+        t = self.tavla
+        mal = ALLA_MAL[t.topp_nr] if t.vy == "topplista" else t.mal
+        if not hasattr(mal, "resultat"):
+            messagebox.showinfo("Topplista", f"{mal.namn} har ingen topplista. Välj en övning eller "
+                                             "ett rörligt mål först.")
+        elif messagebox.askyesno("Töm topplista", f"Ta bort alla resultat för {mal.namn}? "
+                                                  "Det går inte att ångra."):
+            t.lista.tom(mal)
+            t.rita()
 
     def byt_mal(self):
         self.valj_mal((self.tavla.mal_nr + 1) % len(ALLA_MAL))

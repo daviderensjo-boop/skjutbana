@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 kalibrering.json
 sparat.json
+topplista.json*

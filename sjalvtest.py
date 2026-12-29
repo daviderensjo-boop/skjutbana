@@ -298,6 +298,256 @@ kontroll(prec.poang(B / 2, H / 2 + r_full * 0.75, B, H, []) == 0, "liten tavla: 
 kontroll(satt_malstorlek(0.1) == 0.3 and satt_malstorlek(9) == 1.5, "målstorleken hålls mellan 30 och 150 %")
 satt_malstorlek(1.0)
 
+print("Meny")
+import maltavla   # noqa: E402
+from maltavla import ALLA_MAL, Maltavla   # noqa: E402
+from meny import TILLBAKA, meny_knapp, rutor   # noqa: E402
+
+
+class LatsasCanvas:
+    """Ersätter Tkinters canvas, så att Maltavla kan testas utan fönster."""
+    def winfo_width(self):
+        return B
+
+    def winfo_height(self):
+        return H
+
+    def bbox(self, _):
+        return 0, 0, 0, 0
+
+    def __init__(self):
+        self.farger = set()
+        self.ytor = set()   # fyllda former, alltså inte text och linjer
+
+    def __getattr__(self, namn):
+        def anrop(*a, **k):
+            self.farger.update(k[n] for n in ("fill", "outline") if k.get(n))
+            if namn in ("create_oval", "create_polygon", "create_rectangle") and k.get("fill"):
+                self.ytor.add(k["fill"])
+            return 0
+        return anrop
+
+
+def skjut_ruta(tavla, val):
+    _, x0, y0, x1, y1 = next(r for r in rutor(len(ALLA_MAL), B, H) if r[0] == val)
+    return tavla.lagg_till_traff((x0 + x1) / 2 / B, (y0 + y1) / 2 / H, 0.0)
+
+
+tavla = Maltavla(LatsasCanvas())
+mx, my, _ = meny_knapp(B, H)
+meny_uv = mx / B, my / H
+tavla.lagg_till_traff(0.5, 0.5, 0.0)
+kontroll(tavla.lagg_till_traff(*meny_uv, 0.0) is None and tavla.vy == "meny",
+         "skott på MENY öppnar menyn och räknas inte")
+kontroll(tavla.tick(0.0) and not tavla.tick(0.0), "detektorn vilar en gång när menyn öppnas")
+tavla.lagg_till_traff(0.001, 0.5, 0.0)
+kontroll(tavla.vy == "meny" and len(tavla.traffar) == 1, "skott mellan rutorna gör ingenting")
+skjut_ruta(tavla, TILLBAKA)
+kontroll(tavla.vy is None and tavla.summa() == 10, "TILLBAKA stänger menyn och behåller poängen")
+ratt = True
+for nr in range(len(ALLA_MAL)):
+    tavla.lagg_till_traff(*meny_uv, 0.0)
+    skjut_ruta(tavla, nr)
+    ratt = ratt and tavla.mal_nr == nr and tavla.vy is None and not tavla.traffar
+kontroll(ratt, f"alla {len(ALLA_MAL)} mål går att välja genom att skjuta")
+tavla.mal.starta(0.0)
+tavla.lagg_till_traff(*meny_uv, 0.0)
+kontroll(tavla.vy is None, "MENY går inte att träffa medan en övning pågår")
+tavla.nollstall()
+
+print("Topplista")
+import os   # noqa: E402
+import tempfile   # noqa: E402
+
+import meny   # noqa: E402
+from topplista import GAST, Topplista   # noqa: E402
+
+DUELL = next(nr for nr, m in enumerate(ALLA_MAL) if m.namn == "Duell")
+PLATAR = next(nr for nr, m in enumerate(ALLA_MAL) if m.namn == "Fallplåtar")
+
+
+def skjut_val(val, rutor_):
+    _, x0, y0, x1, y1 = next(r for r in rutor_ if r[0] == val)
+    tavla.lagg_till_traff((x0 + x1) / 2 / B, (y0 + y1) / 2 / H, 0.0)
+
+
+def spela_duell(traffar):
+    """Spelar en hel duell med så många tior."""
+    tavla.valj_mal(DUELL)
+    tavla.mal.starta(0.0)
+    t, skjutna = 0.0, set()
+    while tavla.mal.lage != "klar":
+        t += 0.1
+        tavla.tick(t)
+        fas = tavla.mal.fas
+        if fas and fas.typ == "skjut" and id(fas) not in skjutna and len(skjutna) < traffar:
+            skjutna.add(id(fas))
+            x, y, _ = tavla.mal.tavla(B, H)
+            tavla.lagg_till_traff(x / B, y / H, t)
+
+
+tavla.lagg_till_traff(*meny_uv, 0.0)
+skjut_ruta(tavla, meny.SKYTT)
+skjut_val(meny.NY, meny.skytt_rutor([], B, H))
+for bokstav in ("Å", "S", "X", meny.RADERA, "A", meny.KLAR):
+    skjut_val(bokstav, meny.bokstav_rutor(B, H))
+kontroll(tavla.lista.skytt == "Åsa" and tavla.vy == "meny", "ett nytt namn går att skjuta in")
+
+spela_duell(3)
+spela_duell(5)
+spela_duell(0)
+poster = tavla.lista.poster(ALLA_MAL[DUELL])
+kontroll([(p["namn"], p["varde"]) for p in poster] == [("Åsa", 50), ("Åsa", 30)],
+         "avslutade spel sparas med bäst först, men inte noll poäng")
+tavla.satt_skytt("")
+spela_duell(4)
+kontroll(tavla.lista.plats(tavla.mal, tavla.senaste_post) == 2, "placeringen räknas ut")
+tavla.satt_skytt("Bo")
+kontroll(poster[1]["namn"] == "Bo", "väljer man skytt efter spelet får gästens resultat rätt namn")
+tx, ty, _ = meny.topp_knapp(B, H)
+tavla.lagg_till_traff(tx / B, ty / H, 0.0)
+kontroll(tavla.vy == "topplista" and tavla.topp_nr == DUELL, "skott på TOPPLISTA visar spelets lista")
+skjut_val(meny.FORRA, meny.topplista_rutor(B, H))
+kontroll(tavla.topp_nr == PLATAR, "det går att bläddra mellan listorna")
+skjut_val(meny.TILLBAKA, meny.topplista_rutor(B, H))
+kontroll(tavla.vy is None and tavla.summa() == 40, "TILLBAKA går till resultatet igen")
+
+print("VS")
+from ovningar import Fallplatar as FallplatarVs   # noqa: E402
+
+REAKTION = next(nr for nr, m in enumerate(ALLA_MAL) if m.namn == "Reaktionsspel")
+
+
+def skjut_start():
+    x, y, _ = tavla.mal.start_knapp(B, H)
+    tavla.lagg_till_traff(x / B, y / H, 0.0)
+
+
+def spela_reaktion(antal):
+    """Startar med ett skott, träffar så många tavlor och returnerar var tavlorna var."""
+    skjut_start()
+    mal = tavla.mal
+    platser = [(f.data["u"], f.data["v"]) for f in mal.faser if f.typ == "skjut"]
+    t, skjutna = mal.nu, 0
+    while mal.lage != "klar":
+        t += 0.05
+        tavla.tick(t)
+        f = mal.fas
+        if f and f.typ == "skjut" and not f.data["traffad"] and skjutna < antal:
+            skjutna += 1
+            tavla.lagg_till_traff(f.data["u"], f.data["v"], t)
+    return platser
+
+
+tavla.valj_mal(0)
+tavla.lagg_till_traff(*meny_uv, 0.0)
+skjut_ruta(tavla, meny.VS)
+skjut_val("Åsa", meny.skytt_rutor(tavla.vs_valbara(), B, H))
+kontroll("Åsa" not in tavla.vs_valbara() and tavla.vy == "vs_skytt", "man kan inte möta sig själv")
+skjut_val(meny.NY, meny.skytt_rutor(tavla.vs_valbara(), B, H))
+for bokstav in ("E", "V", "A", meny.KLAR):
+    skjut_val(bokstav, meny.bokstav_rutor(B, H))
+kontroll(tavla.vs and tavla.vs.skyttar == ["Åsa", "Eva"] and tavla.vy == "vs_spel",
+         "två skyttar går att välja, även en ny")
+skjut_val(REAKTION, meny.spel_rutor(maltavla.MED_TOPPLISTA, B, H))
+kontroll(tavla.lista.skytt == "Åsa" and tavla.mal.lage == "start", "första skytten börjar")
+platser_1 = spela_reaktion(5)
+skjut_start()   # NÄSTA
+kontroll(tavla.lista.skytt == "Eva" and tavla.mal.lage == "start", "NÄSTA lämnar över till den andra")
+kontroll(spela_reaktion(9) == platser_1, "båda får exakt samma omgång")
+skjut_start()   # RESULTAT
+kontroll(tavla.vy == "vs_resultat" and tavla.vs.stallning() == (0, 1), "den med bäst resultat vinner")
+kontroll({p["namn"] for p in tavla.lista.poster(tavla.mal)} == {"Åsa", "Eva"},
+         "båda resultaten hamnar på topplistan med rätt namn")
+tavla.rita()
+skjut_val(meny.RETUR, meny.vs_resultat_rutor(B, H))
+kontroll(tavla.lista.skytt == "Eva", "i returmatchen börjar den andra")
+kontroll(spela_reaktion(0) != platser_1, "returmatchen blir en ny omgång")
+skjut_start()
+spela_reaktion(0)
+skjut_start()
+kontroll(tavla.vs.vinnare[1] is None and tavla.vs.stallning() == (0, 1), "lika resultat är oavgjort")
+tavla.rita()
+skjut_val(meny.BYT_SPEL, meny.vs_resultat_rutor(B, H))
+tavla.rita()
+tavla.valj_mal(0)
+kontroll(tavla.vs is None, "väljer man ett vanligt mål avslutas VS")
+
+
+def plat_resultat(antal, sek):
+    ovn = FallplatarVs()
+    ovn.starta(0.0)
+    kor_till(ovn, 3.1)
+    for px_, py_, _ in ovn.plat.platar(B, H)[:antal]:
+        skjut(ovn, px_, py_, ovn.fas.start + sek, [])
+    return ovn.vs_resultat([])[0]
+
+
+kontroll(plat_resultat(5, 2.0) > plat_resultat(5, 3.0) > plat_resultat(4, 1.0) > plat_resultat(0, 1.0),
+         "fallplåtar: snabbast vinner, men bara om alla plåtar är nere")
+
+print("Topplistans fil")
+with tempfile.TemporaryDirectory() as mapp:
+    fil = os.path.join(mapp, "topplista.json")
+    lista = Topplista(fil)
+    lista.satt_skytt("Åsa")
+    for tid_ in range(12, 0, -1):
+        lista.lagg_till(ALLA_MAL[PLATAR], float(tid_))
+    igen = Topplista(fil)
+    kontroll([p["varde"] for p in igen.poster(ALLA_MAL[PLATAR])] == list(range(1, 11))
+             and igen.skytt == "Åsa", "listan sparas, kortaste tiden överst, högst tio rader")
+    with open(fil, "w") as f:
+        f.write("trasig")
+    kontroll(Topplista(fil).skytt == GAST and os.path.exists(fil + ".trasig"),
+             "en trasig fil läggs undan i stället för att skrivas över")
+
+print("Färger på duken")
+tavla.topp_nr = DUELL
+for vy in ("meny", "skytt", "namn", "topplista", "vs_skytt"):
+    tavla.vy = vy
+    tavla.rita()
+for nr, mal in enumerate(ALLA_MAL):   # rita alla mål i alla lägen, med ett skott då och då
+    tavla.valj_mal(nr)
+    tavla.lagg_till_traff(0.5, 0.45, 0.0)
+    if hasattr(mal, "starta"):
+        mal.starta(0.0)
+        t = 0.0
+        while mal.lage != "klar":
+            t += 0.5
+            mal.tick(t)
+            tavla.lagg_till_traff(0.5, 0.45, t)
+            tavla.rita()
+    tavla.nollstall()
+
+
+def rodhet(farg):
+    r, g, b = (int(farg[i:i + 2], 16) for i in (1, 3, 5))
+    return r - (g + b) / 2
+
+
+roda = sorted(f for f in tavla.canvas.farger if rodhet(f) > 0)
+kontroll(len(tavla.canvas.farger) > 10 and not roda,
+         f"ingen av de {len(tavla.canvas.farger)} färgerna drar åt rött {' '.join(roda)}")
+
+
+def laser_syns(farg):
+    """Hittar detektorn ett skott på en yta med den här färgen, om kameran är för ljust inställd?"""
+    ljus, r = 1.3, np.array([int(farg[i:i + 2], 16) for i in (5, 3, 1)], float)   # BGR
+    bild = np.tile(r * ljus, (HOJD, BREDD, 1))
+    skott = bild.copy()
+    cv2.circle(skott, (300, 200), 5, tuple(r * ljus + (25, 25, 180)), -1)
+    det = Traffdetektor()
+    det.analysera(np.clip(bild, 0, 255).astype(np.uint8), 0.0)
+    return det.analysera(np.clip(skott, 0, 255).astype(np.uint8), 1.0) is not None
+
+
+from malen import BAKGRUND   # noqa: E402
+
+ytor = tavla.canvas.ytor | {BAKGRUND}
+missar = sorted(f for f in ytor if not laser_syns(f))
+kontroll(not laser_syns("#e6eaee"), "på en nästan vit yta försvinner laserpricken (därför är duken mörk)")
+kontroll(not missar, f"lasern syns på alla {len(ytor)} ytor som ritas {' '.join(missar)}")
+
 print()
 print("Allt fungerar!" if antal_fel == 0 else f"{antal_fel} test misslyckades.")
 raise SystemExit(1 if antal_fel else 0)

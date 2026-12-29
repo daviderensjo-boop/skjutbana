@@ -9,25 +9,35 @@ Måltyperna. Varje mål är en klass med samma tre metoder:
 Vill du göra ett eget mål: kopiera en klass, ändra den och lägg till den i
 listan FASTA_MAL längst ner. Mål med tidtagning och moment finns i ovningar.py.
 
-OBS om färger: kameran ser projektorbilden. Rita bara i vitt, grått, svart,
-grönt eller blått – aldrig rött, orange, gult, brunt eller lila – annars
-kan detektorn tro att det är en laserblixt.
+OBS om färger: kameran ser projektorbilden, och lasern måste synas mot den.
+  * Rita aldrig rött, orange, gult, brunt eller lila – då kan detektorn tro att
+    det är en laserblixt.
+  * Rita inga stora ljusa ytor. Vitt blir överexponerat i kameran, och då kan
+    den röda laserpricken inte göra bilden rödare: skottet missas. Klargrönt och
+    klarblått döljer också pricken, så håll även de färgerna dämpade.
+Självtestet kontrollerar båda reglerna.
 """
 
 import math
 
-# Färger (rödfria, se ovan). Svarta mål på ljus bakgrund.
-BAKGRUND = "#e8e8e8"       # nästan vit. Helt vitt (#ffffff) kan överexponera kameran så
-                           # att bomskott på bakgrunden inte syns – prova och justera
-TAVLA_SVART = "#0a0a0a"    # själva målen
-TAVLA_LINJE = "#808080"    # ringlinjer och siffror på de svarta målen
-TRAFF = "#00b4ff"          # blå – syns både på svart och ljust
-SENASTE_TRAFF = "#00b050"  # grön
-KONTUR = "#ffffff"         # kant runt senaste träffen
-GISSLAN_FARG = "#5b8bd9"   # blå – gisslan och civila (skjut inte!)
-GISSLAN_KANT = "#2d4f8f"
-TEXT = "#111111"           # text på den ljusa bakgrunden
-TEXT_SVAG = "#5f6368"
+from utseende import FAMILJ as TYPSNITT
+
+# Färger (rödfria och dämpade, se ovan). Grå mål på mörk bakgrund.
+BAKGRUND = "#1b2630"       # mörk, så att lasern syns även vid bomskott
+MALFARG = "#6f7b87"        # själva målen
+TAVLA_LINJE = "#1b2630"    # ringlinjer och siffror på målen
+TRAFF = "#38709a"          # blå
+SENASTE_TRAFF = "#00c060"  # grön
+KONTUR = "#ffffff"         # tunn kant runt träffarna
+GISSLAN_FARG = "#35589e"   # blå – gisslan och civila (skjut inte!)
+GISSLAN_KANT = "#17386c"
+TEXT = "#e4ebf1"           # text på den mörka bakgrunden
+TEXT_SVAG = "#93a3b2"
+YTA = "#2b3946"            # rutor, spår och annat som ligger ovanpå bakgrunden
+SKUGGA = "#121a21"         # skugga under tavlorna
+START_FARG = "#1e7a4e"     # START-tavlan
+KNAPP = "#3f5468"          # övriga knappar
+KNAPP_TEXT = "#ffffff"
 
 # ----------------------------------------------------------------------
 # Målstorlek
@@ -61,6 +71,24 @@ def berakna_poang(x, y, cx, cy, radie):
     return max(0, 10 - int(avstand / ringbredd))
 
 
+def rita_ruta(c, x0, y0, x1, y1, r, **stil):
+    """Rektangel med rundade hörn (radie r)."""
+    c.create_polygon(x0 + r, y0, x0 + r, y0, x1 - r, y0, x1 - r, y0, x1, y0,
+                     x1, y0 + r, x1, y0 + r, x1, y1 - r, x1, y1 - r, x1, y1,
+                     x1 - r, y1, x1 - r, y1, x0 + r, y1, x0 + r, y1, x0, y1,
+                     x0, y1 - r, x0, y1 - r, x0, y0 + r, x0, y0 + r, x0, y0, smooth=True, **stil)
+
+
+def rita_traff(c, x, y, r, senaste):
+    """Markerar en träff. Den senaste är grön med en ring runt."""
+    if senaste:
+        R = r * 2.4
+        c.create_oval(x - R, y - R, x + R, y + R, fill="", outline=SENASTE_TRAFF, width=max(2, r / 3))
+        r *= 1.3
+    c.create_oval(x - r, y - r, x + r, y + r, fill=START_FARG if senaste else TRAFF,
+                  outline=KONTUR, width=2 if senaste else 1)
+
+
 def punkt_i_polygon(x, y, punkter):
     """True om (x, y) ligger inuti polygonen. Räknar hur många kanter en
     stråle åt höger korsar: udda antal = innanför."""
@@ -73,18 +101,26 @@ def punkt_i_polygon(x, y, punkter):
     return innanfor
 
 
-def rita_ringtavla(c, cx, cy, radie, fyllning=TAVLA_SVART):
-    """Ritar en svart ringtavla med grå ringlinjer och siffrorna 1–8.
+# Ringarna mörknar inåt, från ring 1 till ring 10
+RINGFARGER = [f"#{111 - 5 * i:02x}{123 - 5 * i:02x}{135 - 5 * i:02x}" for i in range(10)]
+
+
+def rita_ringtavla(c, cx, cy, radie, fyllning=MALFARG):
+    """Ritar en grå ringtavla med mörka ringlinjer och siffrorna 1–8.
     `fyllning` kan ändras, t.ex. till grått när tavlan inte är aktiv."""
     ringbredd = radie / 10
-    typsnitt = ("Helvetica", -max(8, int(ringbredd * 0.45)), "bold")
+    typsnitt = (TYPSNITT, -max(8, int(ringbredd * 0.45)), "bold")
     linjebredd = max(1, int(radie / 200))
+
+    s = radie * 0.025
+    c.create_oval(cx - radie, cy - radie + s, cx + radie, cy + radie + s * 2, fill=SKUGGA, outline="")
 
     # Utifrån och in: ring 1 är störst, ring 10 minst
     for ring in range(1, 11):
         r = (11 - ring) * ringbredd
         c.create_oval(cx - r, cy - r, cx + r, cy + r,
-                      fill=fyllning, outline=TAVLA_LINJE, width=linjebredd)
+                      fill=RINGFARGER[ring - 1] if fyllning == MALFARG else fyllning,
+                      outline=TAVLA_LINJE, width=linjebredd)
 
         # Siffror i ringarna 1–8 (åt vänster, höger, upp och ner)
         if ring <= 8 and ringbredd >= 12:
@@ -152,15 +188,19 @@ class Fyrtavlor:
 # Varje zon = ett huvud (cirkel: mitt-y, radie) och en bål (polygon).
 FIGUR_ZONER = [
     # (poäng, huvud, bål)
-    (1, (-0.27, 0.11), [(-0.22, -0.12), (0.22, -0.12), (0.26, -0.06),
-                        (0.26, 0.42), (-0.26, 0.42), (-0.26, -0.06)]),
-    (3, (-0.27, 0.075), [(-0.16, -0.06), (0.16, -0.06), (0.16, 0.30), (-0.16, 0.30)]),
-    (5, (-0.27, 0.04), [(-0.08, -0.02), (0.08, -0.02), (0.08, 0.18), (-0.08, 0.18)]),
+    (1, (-0.27, 0.11), [(-0.05, -0.19), (0.05, -0.19), (0.075, -0.15), (0.18, -0.12),
+                        (0.235, -0.085), (0.26, -0.03), (0.26, 0.39), (0.23, 0.42),
+                        (-0.23, 0.42), (-0.26, 0.39), (-0.26, -0.03), (-0.235, -0.085),
+                        (-0.18, -0.12), (-0.075, -0.15)]),
+    (3, (-0.27, 0.075), [(-0.13, -0.06), (0.13, -0.06), (0.16, -0.03), (0.16, 0.27),
+                         (0.13, 0.30), (-0.13, 0.30), (-0.16, 0.27), (-0.16, -0.03)]),
+    (5, (-0.27, 0.04), [(-0.06, -0.02), (0.06, -0.02), (0.08, 0.0), (0.08, 0.16),
+                        (0.06, 0.18), (-0.06, 0.18), (-0.08, 0.16), (-0.08, 0.0)]),
 ]
 FIGUR_SIFFROR = (("5", 0, 0.08), ("3", 0, 0.24), ("1", 0, 0.37), ("1", 0.21, 0.1))
 
 
-def rita_figur(c, cx, cy, skala, fyllning=TAVLA_SVART):
+def rita_figur(c, cx, cy, skala, fyllning=MALFARG):
     """Ritar en figur med mittpunkt (cx, cy). `skala` = pixlar per figurenhet."""
     def till_pixel(px, py):
         return cx + px * skala, cy + py * skala
@@ -173,7 +213,7 @@ def rita_figur(c, cx, cy, skala, fyllning=TAVLA_SVART):
 
     storlek = int(skala * 0.04)
     if storlek >= 9:   # siffrorna bara om de blir läsbara
-        typsnitt = ("Helvetica", -storlek, "bold")
+        typsnitt = (TYPSNITT, -storlek, "bold")
         for text, px, py in FIGUR_SIFFROR:
             c.create_text(*till_pixel(px, py), text=text, fill=TAVLA_LINJE, font=typsnitt)
 
@@ -213,7 +253,7 @@ class Figurmal:
 
 
 # ----------------------------------------------------------------------
-# Gisslan: brottsling (svart) bakom en gisslan (blå)
+# Gisslan: brottsling (grå) bakom en gisslan (blå)
 # ----------------------------------------------------------------------
 GISSLAN_STRAFF = -10   # poäng för en träff på gisslan eller en civil
 
@@ -246,7 +286,7 @@ def gisslan_placering(cx, cy, skala, sida, tackning):
     return (cx, cy, skala), (cx + sida * tackning * skala, cy + 0.05 * skala, 0.95 * skala)
 
 
-def rita_gisslanscen(c, cx, cy, skala, sida=1, tackning=0.17, fyllning=TAVLA_SVART):
+def rita_gisslanscen(c, cx, cy, skala, sida=1, tackning=0.17, fyllning=MALFARG):
     (bx, by, bs), (gx, gy, gs) = gisslan_placering(cx, cy, skala, sida, tackning)
     rita_figur(c, bx, by, bs, fyllning)
     rita_civil(c, gx, gy, gs)
@@ -271,7 +311,7 @@ def gisslanscen_poang(x, y, cx, cy, skala, sida=1, tackning=0.17):
 
 class Gisslan:
     namn = "Gisslan"
-    poangregler = "Brottslingen (svart): innersta zonen 5, mellersta 3, yttersta 1. Träff på gisslan (blå) −10."
+    poangregler = "Brottslingen (grå): innersta zonen 5, mellersta 3, yttersta 1. Träff på gisslan (blå) −10."
 
     def placering(self, bredd, hojd):
         skala = min(1.05 * hojd, 0.8 * bredd) * malstorlek()   # ca 90 % av höjden
@@ -319,13 +359,17 @@ class Fallplatar:
         for i, (cx, cy, r) in enumerate(self.platar(bredd, hojd)):
             # Stolpe under plåten
             c.create_rectangle(cx - r * 0.08, cy, cx + r * 0.08, hojd * 0.85,
-                               fill="#555a5e", outline="")
+                               fill="#4a5866", outline="")
             if i in nere:   # fälld plåt: bara en svag grå kontur
                 c.create_oval(cx - r, cy - r, cx + r, cy + r,
-                              fill="", outline="#b0b0b0", width=2, dash=(6, 4))
+                              fill="", outline="#4f5f6d", width=2, dash=(6, 4))
             else:
                 c.create_oval(cx - r, cy - r, cx + r, cy + r,
-                              fill=TAVLA_SVART, outline=TAVLA_SVART, width=3)
+                              fill=MALFARG, outline=MALFARG, width=3)
+                k = r * 0.86   # fasad kant
+                c.create_oval(cx - k, cy - k, cx + k, cy + k, fill=RINGFARGER[4], outline="")
+        c.create_line(bredd * 0.05, hojd * 0.85, bredd * 0.95, hojd * 0.85, fill="#4a5866",
+                      width=max(3, int(hojd / 90)), capstyle="round")
 
     def poang(self, x, y, bredd, hojd, traffar, tid=None):
         i = self.vilken(x, y, bredd, hojd)

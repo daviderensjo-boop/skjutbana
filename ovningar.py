@@ -14,22 +14,23 @@ Skott under paus och nedräkning räknas inte alls.
 Vill du ändra en övning räcker det oftast att ändra konstanterna överst i
 klassen (antal skott, sekunder, antal tavlor …).
 
-Samma färgregel som i malen.py: rita aldrig rött, orange, gult, brunt eller lila.
+Samma färgregel som i malen.py: rita aldrig rött, orange, gult, brunt eller lila,
+och inga stora ljusa ytor.
 """
 
 import math
 import random
 
 from malen import Fallplatar as Platgeometri
-from malen import (GISSLAN_STRAFF, malstorlek, SENASTE_TRAFF, TAVLA_LINJE, TAVLA_SVART, TEXT, TEXT_SVAG,
+from malen import (GISSLAN_STRAFF, KNAPP_TEXT, malstorlek, SENASTE_TRAFF, START_FARG, TAVLA_LINJE,
+                   MALFARG, TEXT, TEXT_SVAG, TYPSNITT, YTA,
                    berakna_poang, figur_poang, gisslanscen_poang, i_figur, rita_civil, rita_figur,
-                   rita_gisslanscen, rita_ringtavla)
+                   rita_gisslanscen, rita_ringtavla, rita_ruta)
 
 NEDRAKNING_S = 3
 EFTERSLAPP_S = 0.15     # skott strax efter att målet försvann räknas ändå, eftersom
                         # projektorn och kameran ligger någon tiondel efter
-INAKTIV = "#b4b4b4"     # mål som visas men inte är aktiva (under paus)
-START_TEXT = "#d8d8d8"
+INAKTIV = "#3a4855"     # mål som visas men inte är aktiva (under paus)
 
 
 def tid_text(sekunder, decimaler=1):
@@ -62,6 +63,7 @@ class Ovning:
     namn = "Övning"
     beskrivning = ""
     poangregler = ""
+    klar_text = "START"       # texten på knappen när övningen är klar (ändras i VS)
     har_nedrakning = True     # 3–2–1 före första fasen
     avsluta_vid_max = False   # True = momentet slutar så fort alla skott är skjutna
     traffar_syns_s = None     # None = träffarna syns; annars bara så här många sekunder
@@ -226,49 +228,65 @@ class Ovning:
 
     def rita_startknapp(self, c, bredd, hojd):
         cx, cy, r = self.start_knapp(bredd, hojd)
-        c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=TAVLA_SVART, outline="")
-        c.create_text(cx, cy, text="START", fill=START_TEXT,
-                      font=("Helvetica", -int(r * 0.4), "bold"))
+        c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=START_FARG, outline="")
+        k = r * 0.88
+        c.create_oval(cx - k, cy - k, cx + k, cy + k, fill="", outline=KNAPP_TEXT,
+                      width=max(1, int(r / 30)))
+        text = self.klar_text if self.lage == "klar" else "START"
+        c.create_text(cx, cy, text=text, fill=KNAPP_TEXT,
+                      font=(TYPSNITT, -int(r * min(0.4, 2.1 / len(text))), "bold"))
 
     def rita_start(self, c, bredd, hojd):
         mitt = bredd / 2
         c.create_text(mitt, hojd * 0.14, text=self.namn, fill=TEXT,
-                      font=("Helvetica", -int(hojd / 11), "bold"))
+                      font=(TYPSNITT, -int(hojd / 11), "bold"))
         beskrivning = c.create_text(mitt, hojd * 0.23, anchor="n", text=self.beskrivning,
                                     fill=TEXT_SVAG, justify="center", width=bredd * 0.6,
-                                    font=("Helvetica", -int(hojd / 30)))
+                                    font=(TYPSNITT, -int(hojd / 30)))
         if self.poangregler:
             nederkant = c.bbox(beskrivning)[3]
             c.create_text(mitt, nederkant + hojd * 0.025, anchor="n", fill=TEXT,
                           text="Poäng: " + self.poangregler, justify="center", width=bredd * 0.6,
-                          font=("Helvetica", -int(hojd / 30), "bold"))
+                          font=(TYPSNITT, -int(hojd / 32)))
         self.rita_startknapp(c, bredd, hojd)
         _, cy, r = self.start_knapp(bredd, hojd)
         c.create_text(mitt, cy + r + hojd * 0.025, anchor="n", fill=TEXT_SVAG,
-                      text="Skjut på START för att börja", font=("Helvetica", -int(hojd / 32)))
+                      text="Skjut på START för att börja", font=(TYPSNITT, -int(hojd / 32)))
 
     def rita_rubrik(self, c, bredd, hojd, traffar):
         mitt = bredd / 2
-        liten = ("Helvetica", -int(hojd / 24))
-        stor = ("Helvetica", -int(hojd / 12), "bold")
+        liten = (TYPSNITT, -int(hojd / 24))
+        stor = (TYPSNITT, -int(hojd / 12), "bold")
         y1, y2 = hojd * 0.03, hojd * 0.08
         if self.lage == "klar":
             c.create_text(mitt, y1, anchor="n", text="Klart!", fill=TEXT_SVAG, font=liten)
             c.create_text(mitt, y2, anchor="n", text=self.sammanfattning(traffar), fill=TEXT,
-                          justify="center", font=("Helvetica", -int(hojd / 20), "bold"))
+                          justify="center", font=(TYPSNITT, -int(hojd / 20), "bold"))
             return
         f = self.fas
         if f.text:
             c.create_text(mitt, y1, anchor="n", text=f.text, fill=TEXT_SVAG, font=liten)
         kvar = self.kvar()
         if f.typ == "nedrakning":
-            c.create_text(mitt, hojd * 0.55, text=str(max(1, math.ceil(kvar))), fill=TEXT,
-                          font=("Helvetica", -int(hojd / 3), "bold"))
+            siffra = max(1, math.ceil(kvar))
+            cy, r = hojd * 0.55, hojd * 0.24
+            bred = max(4, int(hojd * 0.022))
+            c.create_oval(mitt - r, cy - r, mitt + r, cy + r, outline=YTA, width=bred)
+            c.create_arc(mitt - r, cy - r, mitt + r, cy + r, start=90, style="arc", width=bred,
+                         extent=-359.9 * siffra / NEDRAKNING_S, outline=START_FARG)
+            c.create_text(mitt, cy, text=str(siffra), fill=TEXT,
+                          font=(TYPSNITT, -int(hojd / 4), "bold"))
         elif f.typ == "paus" and f.visa_tid:
             c.create_text(mitt, y2, anchor="n", text=f"börjar om {math.ceil(kvar)} s",
                           fill=TEXT, font=stor)
         elif f.typ == "skjut" and f.visa_tid:
             c.create_text(mitt, y2, anchor="n", text=f"{tid_text(kvar)} s", fill=TEXT, font=stor)
+            # Tidsstapel längst upp: krymper mot mitten
+            b, h = hojd * 0.35, max(4, hojd * 0.012)
+            rita_ruta(c, mitt - b, h, mitt + b, 2 * h, h / 2, fill=YTA, outline="")
+            b *= kvar / f.tid
+            if b > h:
+                rita_ruta(c, mitt - b, h, mitt + b, 2 * h, h / 2, fill=START_FARG, outline="")
 
     # ------------------------------------------------------------------
     # Fylls i av varje övning
@@ -284,6 +302,21 @@ class Ovning:
 
     def sammanfattning(self, traffar):
         return f"{summa(traffar)} poäng"
+
+    # Till topplistan
+    hogst_vinner = True       # False = lägst värde är bäst (t.ex. en tid)
+
+    def resultat(self, traffar):
+        """Värdet som hamnar på topplistan, eller None om omgången inte ska sparas."""
+        return max(0, summa(traffar)) or None
+
+    def resultat_text(self, varde):
+        return f"{varde:.0f} p"
+
+    def vs_resultat(self, traffar):
+        """Till VS: (nyckel, text). Högst nyckel vinner."""
+        p = summa(traffar)
+        return (p,), f"{p} p".replace("-", "−")
 
 
 # ----------------------------------------------------------------------
@@ -324,13 +357,13 @@ class Fallplatar(Ovning):
         f = self.fas
         mitt = bredd / 2
         c.create_text(mitt, hojd * 0.03, anchor="n", text=f.text, fill=TEXT_SVAG,
-                      font=("Helvetica", -int(hojd / 24)))
+                      font=(TYPSNITT, -int(hojd / 24)))
         if f.typ == "nedrakning":
             text = str(max(1, math.ceil(self.kvar())))
         else:
             text = f"{tid_text(self.nu - f.start, 2)} s"
         c.create_text(mitt, hojd * 0.08, anchor="n", text=text, fill=TEXT,
-                      font=("Helvetica", -int(hojd / 9), "bold"))
+                      font=(TYPSNITT, -int(hojd / 9), "bold"))
 
     def poang_i_fas(self, fas, x, y, bredd, hojd, tid):
         i = self.plat.vilken(x, y, bredd, hojd)
@@ -353,6 +386,22 @@ class Fallplatar(Ovning):
         if self.basta is not None:
             text += f"\nBästa idag: {tid_text(self.basta, 2)} s"
         return text
+
+    hogst_vinner = False      # snabbaste tiden vinner
+
+    def resultat(self, traffar):
+        return next(f for f in self.faser if f.typ == "skjut").data["sluttid"]
+
+    def resultat_text(self, varde):
+        return f"{tid_text(varde, 2)} s"
+
+    def vs_resultat(self, traffar):
+        """Flest plåtar vinner, och har båda fällt alla vinner kortast tid."""
+        fas = next(f for f in self.faser if f.typ == "skjut")
+        nere, sluttid = len(fas.data["nere"]), fas.data["sluttid"]
+        if sluttid is None:
+            return (nere, 0.0), f"{nere} av {self.plat.ANTAL} plåtar"
+        return (nere, -sluttid), self.resultat_text(sluttid)
 
 
 # ----------------------------------------------------------------------
@@ -387,7 +436,7 @@ class Duell(Ovning):
             rita_ringtavla(c, cx, cy, r)
         else:   # bortvänd: tavlan syns från kanten som en smal list
             b = max(3, hojd * 0.008)
-            c.create_rectangle(cx - b, cy - r, cx + b, cy + r, fill=TAVLA_SVART, outline="")
+            c.create_rectangle(cx - b, cy - r, cx + b, cy + r, fill=MALFARG, outline="")
 
     def synliga_traffar(self, traffar):
         return range(len(traffar)) if self.framvand() else []
@@ -427,7 +476,7 @@ class Snabbserier(Ovning):
     def rita_mal(self, c, bredd, hojd, traffar):
         f = self.fas
         aktiv = self.lage == "klar" or (f is not None and f.typ == "skjut")
-        rita_ringtavla(c, *self.tavla(bredd, hojd), fyllning=TAVLA_SVART if aktiv else INAKTIV)
+        rita_ringtavla(c, *self.tavla(bredd, hojd), fyllning=MALFARG if aktiv else INAKTIV)
 
     def synliga_traffar(self, traffar):
         if self.lage == "klar":
@@ -482,7 +531,7 @@ class Faltstationer(Ovning):
         station = f.data["station"] if f else len(self.STATIONER) - 1
         aktiv = f is None or f.typ == "skjut"
         for cx, cy, skala in self.figurer(station, bredd, hojd):
-            rita_figur(c, cx, cy, skala, TAVLA_SVART if aktiv else INAKTIV)
+            rita_figur(c, cx, cy, skala, MALFARG if aktiv else INAKTIV)
 
     def synliga_traffar(self, traffar):
         f = self.fas
@@ -513,7 +562,7 @@ class Faltstationer(Ovning):
 class Gisslansituation(Ovning):
     namn = "Gisslansituation"
     poangregler = "Brottslingen: zon 5, 3 eller 1 plus fartbonus 0–5 (hela bonusen om du träffar direkt, ingen i sista stund). Gisslan eller civil −10. Max 10 per situation."
-    beskrivning = ("En brottsling (svart) håller gisslan (blå). Skjut brottslingen så snabbt och "
+    beskrivning = ("En brottsling (grå) håller gisslan (blå). Skjut brottslingen så snabbt och "
                    "exakt du kan – huvudet ger mest. Träffar du gisslan blir det −10. Ibland dyker "
                    "en civil (blå) upp ensam: skjut inte!")
     ANTAL = 12
@@ -565,14 +614,14 @@ class Gisslansituation(Ovning):
                 text = None
             if text:
                 c.create_text(cx, cy, text=text, fill=farg,
-                              font=("Helvetica", -int(hojd / 16), "bold"))
+                              font=(TYPSNITT, -int(hojd / 16), "bold"))
         # Poängen vid nyss gjorda skott
         for i in self.synliga_traffar(traffar):
             u, v, p = traffar[i]
             if p:
                 c.create_text(u * bredd, v * hojd - hojd * 0.05, text=f"{p:+d}".replace("-", "−"),
                               fill=SENASTE_TRAFF if p > 0 else TEXT,
-                              font=("Helvetica", -int(hojd / 20), "bold"))
+                              font=(TYPSNITT, -int(hojd / 20), "bold"))
 
     def poang_i_fas(self, fas, x, y, bredd, hojd, tid):
         if fas.data["utfall"]:
@@ -643,7 +692,7 @@ class Reaktionsspel(Ovning):
         r = self.radie(bredd, hojd)
         if f is not None and f.typ == "skjut":
             x, y = f.data["u"] * bredd, f.data["v"] * hojd
-            c.create_oval(x - r, y - r, x + r, y + r, fill=TAVLA_SVART, outline="")
+            c.create_oval(x - r, y - r, x + r, y + r, fill=MALFARG, outline="")
             for andel in (0.66, 0.33):
                 c.create_oval(x - r * andel, y - r * andel, x + r * andel, y + r * andel,
                               outline=TAVLA_LINJE, width=max(1, int(r / 40)))
@@ -651,14 +700,14 @@ class Reaktionsspel(Ovning):
             fas = self.forra[0]
             if not fas.data["traffad"]:   # missad tavla: streckad ring där den var
                 x, y = fas.data["u"] * bredd, fas.data["v"] * hojd
-                c.create_oval(x - r, y - r, x + r, y + r, outline="#a0a0a0", width=2,
+                c.create_oval(x - r, y - r, x + r, y + r, outline="#5c6b79", width=2,
                               dash=(6, 4))
         # Poängen vid nyss träffade tavlor
         for i in self.synliga_traffar(traffar):
             u, v, p = traffar[i]
             if p > 0:
                 c.create_text(u * bredd, v * hojd - r * 0.9, text=f"+{p}", fill=SENASTE_TRAFF,
-                              font=("Helvetica", -int(r * 0.6), "bold"))
+                              font=(TYPSNITT, -int(r * 0.6), "bold"))
 
     def poang_i_fas(self, fas, x, y, bredd, hojd, tid):
         if fas.data["traffad"]:

@@ -21,10 +21,14 @@ och skrivbord) och på Windows.
 | `malen.py` | De fasta målen: precisionstavla, fyra tavlor, figurmål, gisslan (och fallplåtarnas utseende) |
 | `ovningar.py` | Övningar med moment och reaktionsspelet |
 | `rorliga.py` | Rörliga mål: löpande tavla, tivoli, gatan |
+| `meny.py` | Menyn på duken där du väljer mål genom att skjuta |
+| `topplista.py` | Sparar de bästa resultaten och skyttarnas namn |
+| `vs.py` | VS: två skyttar mot varandra |
 | `utseende.py` | Färger, typsnitt och knappar i kontrollfönstret |
 | `sjalvtest.py` | Testar allt utom kameran och fönstren |
 | `ikon.png`, `ikon.ico` | Programmets ikon (fönster, aktivitetsfält och skrivbordsgenväg) |
 | `kalibrering.json` | Skapas när du har kalibrerat |
+| `topplista.json` | Topplistan. Skapas efter första spelet |
 
 ## Installation
 
@@ -163,6 +167,8 @@ kameraupplösning, kameranummer med mera.
 |---|---|
 | R | Nollställ (avbryter en övning och visar START igen) |
 | M | Byt till nästa mål |
+| T | Visa / dölj topplistan |
+| V | Starta VS |
 | − / + | Mindre / större mål (10 % per tryck) |
 | K | Kalibrera (tryck igen för att avbryta) |
 | F11 | Helskärm för målfönstret av/på |
@@ -170,9 +176,11 @@ kameraupplösning, kameranummer med mera.
 
 ## Mål, övningar och spel
 
-Välj mål med knapparna i kontrollfönstret eller med M.
+Välj mål genom att skjuta: skjut på **MENY** nere till vänster på duken och sedan på det mål
+du vill ha. **TILLBAKA** stänger menyn utan att nollställa. MENY-knappen är dold medan en
+övning pågår. Det går också att välja med knapparna i kontrollfönstret eller med M.
 
-**Fasta mål**: Precisionstavla, Fyra tavlor, Figurmål och Gisslan: en brottsling (svart) bakom en gisslan (blå). Brottslingen ger 5/3/1 som figurmålet,
+**Fasta mål**: Precisionstavla, Fyra tavlor, Figurmål och Gisslan: en brottsling (grå) bakom en gisslan (blå). Brottslingen ger 5/3/1 som figurmålet,
 och en träff på gisslan ger −10.
 
 **Övningar med moment** börjar med en START-tavla. Skjut på den (eller klicka med musen)
@@ -194,7 +202,7 @@ resultatet och en liten START-tavla nere till höger för en ny omgång.
 |---|---|
 | Löpande tavla | En ringtavla springer över skärmen tio gånger, växelvis från vänster och höger (5 långsamma på 4 s, 5 snabba på 2,5 s). Ett skott per passage. Mellan passagerna visas träffen på en stillastående tavla. |
 | Tivoli | Ankor på tre rader i olika fart, 40 sekunder. En träffad anka kommer tillbaka nästa varv. |
-| Gatan | Brottslingar (svart, med pistol) och civila (blå) går förbi bakom två pelare, ibland två på en gång. Skott i pelarna fastnar. |
+| Gatan | Brottslingar (grå, med pistol) och civila (blå) går förbi bakom två pelare, ibland två på en gång. Skott i pelarna fastnar. |
 
 Projektorn och kameran ligger någon tiondel efter. Ett skott på ett rörligt mål räknas därför
 mot var målet syntes `FORDROJNING_MS` (100 ms) tidigare. Hamnar träffarna genomgående bakom
@@ -215,6 +223,26 @@ START-skärmen.
 | Reaktionsspel | 1–10 efter hur snabbt du träffar |
 | Tivoli | Stor anka 1, mellanstor 2, liten 3 |
 
+### Topplista
+
+När en övning eller ett rörligt mål är klart sparas resultatet automatiskt, de tio bästa per
+spel. Mest poäng vinner, utom i Fallplåtar där kortast tid vinner. Skjut på **TOPPLISTA** till
+höger på duken (eller tryck T) för att se listan. Fasta mål har inget slut och därför ingen lista.
+
+Välj vem som skjuter med **MENY → Skytt**. Ett nytt namn skjuter du in bokstav för bokstav, eller
+skriver i fältet *Skytt* i kontrollfönstret. Glömde du välja? Välj skytt innan du startar nästa
+omgång, så får det senaste resultatet rätt namn. Resultat med annan målstorlek än 100 % är märkta.
+
+### VS: två skyttar mot varandra
+
+Skjut på **MENY → Starta VS**, välj två skyttar och sedan ett spel. Skyttarna kör samma spel i tur
+och ordning, så det räcker med en pistol. Skjut på **NÄSTA** när den första är klar och på
+**RESULTAT** när båda är klara. Båda får exakt samma omgång, även i spel med slump.
+
+Efter matchen kan ni skjuta på **Returmatch** (den andra börjar, ny slump), **Byt spel** eller
+**Avsluta**. Ställningen räknas tills ni avslutar. R kör om omgången för den som skjuter.
+Resultaten hamnar också på topplistan. Målstorleken går inte att ändra under en VS.
+
 ### Målstorlek
 
 Med − och + (knapparna i kontrollfönstret eller tangenterna) blir alla mål mindre eller
@@ -230,7 +258,8 @@ moment ger 0. Tider, antal skott och antal tavlor ändrar du överst i varje kla
 
 1. Varje kamerabild görs om till en "rödhetsbild": röd kanal minus medelvärdet av
    grön och blå. Vitt och grått ger nästan ingen rödhet. Därför ritar programmet
-   aldrig något rött, orange eller gult på målet.
+   aldrig något rött, orange eller gult på målet. Duken är mörk, eftersom en ljus yta blir
+   överexponerad i kameran och då döljer laserpricken.
 2. En bakgrundsbild uppdateras långsamt hela tiden. Laserblixten syns som en
    plötslig ökning av rödheten jämfört med den.
 3. Pixlar som är tillräckligt mycket rödare (tröskeln) och tillräckligt ljusa räknas
@@ -249,7 +278,7 @@ moment ger 0. Tider, antal skott och antal tavlor ändrar du överst i varje kla
 | "Hittade ingen kamera" | Stäng andra program som använder kameran (Teams, Zoom, Kamera-appen). Ändra `KAMERA_INDEX`. |
 | Inga träffar | Titta på Topp-värdet när du skjuter och sänk tröskeln. Sänk kamerans exponering. Kontrollera att du träffar inom den gröna ramen. |
 | Falska träffar | Höj tröskeln eller minsta ljusstyrka. Ta bort röda lampor och föremål ur kamerabilden. DLP-projektorer kan ge färgflimmer i kameran: höj då tröskeln. |
-| Bomskott på den ljusa bakgrunden räknas inte | Bakgrunden är för ljus för kameran. Sänk kamerans exponering, eller gör `BAKGRUND` i `malen.py` mörkare (t.ex. `#c8c8c8`). |
+| Skott missas på vissa ytor | Ytan är för ljus i kameran, så att den röda pricken inte syns mot den. Sänk kamerans exponering och stäng av automatisk exponering. Hjälper inte det: gör färgerna `BAKGRUND` och `MALFARG` i `malen.py` mörkare. |
 | Ett skott räknas två gånger | Öka spärrtiden. |
 | Träffen hamnar fel | Kalibrera om, med målfönstret i helskärm. Kameran får inte flyttas efter kalibreringen. |
 | Låg bildfrekvens på Pi:n (under 25 bilder/s) | Öka `FORHANDSVISNING_MS` till 100 i `installningar.py` och stäng andra program. |

@@ -7,15 +7,16 @@ bra att använda vilka färger som helst. Måltavlans färger finns i malen.py.
 
 import sys
 import tkinter as tk
+from tkinter import font as tkfont
 
 # Färger
-BG = "#121417"          # fönstrets bakgrund
-KORT = "#1c1f24"        # bakgrund för korten (panelerna)
-KORT_KANT = "#2a2e35"
-FALT = "#262a31"        # knappar, reglagens spår
-FALT_HOVER = "#30353d"
+BG = "#0f1318"          # fönstrets bakgrund
+KORT = "#181e25"        # bakgrund för korten (panelerna)
+KORT_KANT = "#27303a"
+FALT = "#242d37"        # knappar, reglagens spår
+FALT_HOVER = "#303b47"
 TEXT = "#e8eaed"
-TEXT_SVAG = "#8b929b"
+TEXT_SVAG = "#8d99a6"
 ACCENT = "#22c55e"      # grön
 ACCENT_HOVER = "#2fd56b"
 ACCENT_MORK = "#0f2a1a"
@@ -37,32 +38,75 @@ def typsnitt(storlek, *stil):
     return (FAMILJ, storlek, *stil)
 
 
-class Knapp(tk.Label):
-    """Platt knapp med hover-effekt. Ser likadan ut på Windows och Raspberry Pi."""
+def rundad(c, x0, y0, x1, y1, r, **stil):
+    """Rektangel med rundade hörn på en canvas."""
+    c.create_polygon(x0 + r, y0, x0 + r, y0, x1 - r, y0, x1 - r, y0, x1, y0,
+                     x1, y0 + r, x1, y0 + r, x1, y1 - r, x1, y1 - r, x1, y1,
+                     x1 - r, y1, x1 - r, y1, x0 + r, y1, x0 + r, y1, x0, y1,
+                     x0, y1 - r, x0, y1 - r, x0, y0 + r, x0, y0 + r, x0, y0, smooth=True, **stil)
 
-    STILAR = {
+
+class Knapp(tk.Canvas):
+    """Rundad knapp med hover-effekt. Ser likadan ut på Windows och Raspberry Pi."""
+
+    STILAR = {   # bakgrund, bakgrund vid hover, text
         "primar": (ACCENT, ACCENT_HOVER, "#06140b"),
         "vanlig": (FALT, FALT_HOVER, TEXT),
         "vald":   (ACCENT_MORK, ACCENT_MORK, ACCENT),
         "fara":   ("#3a1717", "#4a1c1c", "#fca5a5"),
     }
 
-    def __init__(self, foralder, text, command, stil="vanlig", tangent=None, **kw):
-        super().__init__(foralder, cursor="hand2", padx=12, pady=7, anchor="w",
-                         font=typsnitt(11, "bold" if stil == "primar" else "normal"), **kw)
-        self.command = command
+    def __init__(self, foralder, text, command, stil="vanlig", tangent=None, centrerad=False):
+        self.typsnitt = tkfont.Font(font=typsnitt(11, "bold" if stil == "primar" else "normal"))
         self.tangent = tangent
-        self.satt(text, stil)
-        self.bind("<Enter>", lambda e: self.config(bg=self.hover))
-        self.bind("<Leave>", lambda e: self.config(bg=self.normal))
-        self.bind("<Button-1>", lambda e: self.command())
+        self.centrerad = centrerad
+        bredd = self.typsnitt.measure(text) + 26 + (44 if tangent else 0)
+        super().__init__(foralder, cursor="hand2", bg=foralder["bg"], highlightthickness=0, bd=0,
+                         width=bredd, height=self.typsnitt.metrics("linespace") + 16)
+        self.command = command
+        self.text, self.stil, self.over = text, stil, False
+        self.bind("<Configure>", lambda e: self.rita())
+        self.bind("<Enter>", lambda e: self.hovra(True))
+        self.bind("<Leave>", lambda e: self.hovra(False))
+        self.bind("<Button-1>", self.klick)
+
+    def klick(self, _=None):
+        self.focus_set()   # lämna ett eventuellt textfält, så att tangenterna fungerar igen
+        self.command()
+
+    def hovra(self, over):
+        self.over = over
+        self.rita()
 
     def satt(self, text=None, stil=None):
-        if stil:
-            self.normal, self.hover, fg = self.STILAR[stil]
-            self.config(bg=self.normal, fg=fg)
-        if text is not None:
-            self.config(text=f"{text}   ·  {self.tangent}" if self.tangent else text)
+        ny = (self.text if text is None else text, stil or self.stil)
+        if ny != (self.text, self.stil):
+            self.text, self.stil = ny
+            self.rita()
+
+    def rita(self):
+        self.delete("all")
+        b, h = self.winfo_width(), self.winfo_height()
+        normal, hover, fg = self.STILAR[self.stil]
+        rundad(self, 0, 0, b - 1, h - 1, 8, fill=hover if self.over else normal,
+               outline=ACCENT if self.stil == "vald" else "")
+        if self.centrerad:
+            self.create_text(b / 2, h / 2, text=self.text, fill=fg, font=self.typsnitt)
+        else:
+            self.create_text(13, h / 2, anchor="w", text=self.text, fill=fg, font=self.typsnitt)
+        if self.tangent:
+            self.create_text(b - 13, h / 2, anchor="e", text=self.tangent, font=typsnitt(9, "bold"),
+                             fill=fg if self.stil == "primar" else TEXT_SVAG)
+
+
+def logga(foralder, storlek=30):
+    """Programmets märke: en liten måltavla."""
+    c = tk.Canvas(foralder, width=storlek, height=storlek, bg=foralder["bg"], highlightthickness=0)
+    m = storlek / 2
+    for andel, farg in ((0.94, ACCENT), (0.7, BG), (0.46, ACCENT), (0.2, BG)):
+        r = m * andel
+        c.create_oval(m - r, m - r, m + r, m + r, fill=farg, outline="")
+    return c
 
 
 def kort(foralder, rubrik=None, **pack):
@@ -70,7 +114,7 @@ def kort(foralder, rubrik=None, **pack):
     ram = tk.Frame(foralder, bg=KORT, highlightthickness=1, highlightbackground=KORT_KANT)
     ram.pack(**pack)
     insida = tk.Frame(ram, bg=KORT)
-    insida.pack(fill="both", expand=True, padx=12, pady=10)
+    insida.pack(fill="both", expand=True, padx=14, pady=12)
     if rubrik:
         tk.Label(insida, text=rubrik.upper(), bg=KORT, fg=TEXT_SVAG,
                  font=typsnitt(9, "bold")).pack(anchor="w", pady=(0, 4))
