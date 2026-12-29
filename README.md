@@ -23,6 +23,7 @@ och skrivbord) och på Windows.
 | `rorliga.py` | Rörliga mål: löpande tavla, tivoli, gatan |
 | `utseende.py` | Färger, typsnitt och knappar i kontrollfönstret |
 | `sjalvtest.py` | Testar allt utom kameran och fönstren |
+| `ikon.png`, `ikon.ico` | Programmets ikon (fönster, aktivitetsfält och skrivbordsgenväg) |
 | `kalibrering.json` | Skapas när du har kalibrerat |
 
 ## Installation
@@ -53,6 +54,25 @@ med ett USB-minne.
 |---|---|
 | Windows | `py skjutbana.py` |
 | Raspberry Pi | `python3 skjutbana.py` (i en terminal på Pi:ns skrivbord, eftersom programmet öppnar fönster) |
+
+**Startikon i Windows:** genvägen *Skjutbana* på skrivbordet (med ikonen `ikon.ico`) startar
+`Starta skjutbana.bat` med konsolfönstret minimerat. Saknas den: högerklicka på
+`Starta skjutbana.bat` → *Skicka till* → *Skrivbord (skapa genväg)*, och byt sedan ikon under
+genvägens *Egenskaper* → *Byt ikon* → välj `ikon.ico`.
+
+**Startikon på Raspberry Pi:** skapa filen `~/Desktop/skjutbana.desktop` med innehållet nedan
+(byt `pi` mot ditt användarnamn) och dubbelklicka på den. Första gången kan Pi:n fråga om du
+litar på filen.
+
+```
+[Desktop Entry]
+Type=Application
+Name=Skjutbana
+Exec=python3 /home/pi/skjutbana/skjutbana.py
+Path=/home/pi/skjutbana
+Icon=/home/pi/skjutbana/ikon.png
+Terminal=false
+```
 
 Två fönster öppnas:
 

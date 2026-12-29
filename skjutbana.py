@@ -569,17 +569,39 @@ class Skjutbana:
         self.rot.destroy()
 
 
+def satt_ikon(rot):
+    """Programmets ikon i fönstrens titelrad och i aktivitetsfältet."""
+    if sys.platform.startswith("win"):
+        try:
+            # Annars grupperar Windows fönstren under Pythons egen ikon
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("skjutbana")
+        except (AttributeError, OSError):
+            pass
+    try:
+        rot.ikon = tk.PhotoImage(file=os.path.join(MAPP, "ikon.png"))
+        rot.iconphoto(True, rot.ikon)   # True = gäller även målfönstret
+    except tk.TclError:
+        pass   # ingen ikon, inget problem
+
+
 def main():
+    rot = tk.Tk()
+    satt_ikon(rot)
+    rot.withdraw()   # visas när kameran är igång
+
     kamera = oppna_kamera()
     bild = forsta_bilden(kamera) if kamera.isOpened() else None
     if bild is None:
-        print(f"Hittade ingen kamera med nummer {inst.KAMERA_INDEX}. Kontrollera att den är "
-              "inkopplad och inte används av något annat program, eller ändra KAMERA_INDEX "
-              "i installningar.py.")
+        text = (f"Hittade ingen kamera med nummer {inst.KAMERA_INDEX}. Kontrollera att den är "
+                "inkopplad och inte används av något annat program, eller ändra KAMERA_INDEX "
+                "i installningar.py.")
+        print(text)
+        messagebox.showerror("Skjutbana", text)
         sys.exit(1)
     print(f"Kameran är igång: {bild.shape[1]}x{bild.shape[0]} pixlar.")
 
-    rot = tk.Tk()
+    rot.deiconify()
     Skjutbana(rot, kamera, bild)
     rot.mainloop()
 
