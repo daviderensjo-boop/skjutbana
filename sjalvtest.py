@@ -286,6 +286,87 @@ px, py = gatan.position(g, fas, gatan.nu - rorliga.FORDROJNING, B, H)
 kontroll(skjut(gatan, px, py + 0.08 * gatan.skala(B, H), gatan.nu, lista) == 5,
          "gatan: brottsling mitt i bröstet ger 5")
 
+print("Realistiska spel")
+from realistiska import DynamisktSkytte, RensaHuset   # noqa: E402
+
+hus = RensaHuset()
+hus.starta(0.0)
+lista = []
+kor_till(hus, 6.0)   # nedräkning 3 s och paus 2,5 s
+while hus.fas.typ != "skjut":
+    hus.tick(hus.nu + 0.02)
+fas = hus.fas
+person = fas.data["personer"][0]
+rum = hus.RUM[0][1]
+kor_till(hus, fas.start + person["start"] + 0.5)
+x, topp, langd = hus.position(person, rum[person["plats"]], hus.nu - rorliga.FORDROJNING - fas.start, B, H)
+kontroll(person["pose"] == "pistol" and skjut(hus, x, topp + 0.07 * langd, hus.nu, lista) >= 8,
+         "rensa huset: snabb huvudträff på en beväpnad ger minst 8")
+person = fas.data["personer"][1]
+person["pose"] = "hander"
+kor_till(hus, fas.start + person["start"] + 0.6)
+x, topp, langd = hus.position(person, rum[person["plats"]], hus.nu - rorliga.FORDROJNING - fas.start, B, H)
+kontroll(skjut(hus, x, topp + 0.28 * langd, hus.nu, lista) == -10, "rensa huset: träff på en civil ger −10")
+person = fas.data["personer"][2]
+person.update(plats=2, pose="pistol", start=hus.nu - fas.start, slut=hus.nu - fas.start + 3)
+fas.tid = 60
+kor_till(hus, hus.nu + 1.0)
+kontroll(skjut(hus, rum[2][1] * B, 0.62 * H, hus.nu, lista) == 0, "rensa huset: möbeln stoppar skottet")
+
+for _ in range(hus.skott_kvar):
+    skjut(hus, 5, 5, hus.nu, lista)
+antal, tomt_vid = len(lista), hus.nu
+hus.ljud = None
+kor_till(hus, tomt_vid + inst.OMLADDNING_S - 0.1)
+kontroll(hus.ljud == "ladda", "magasin: omladdningen hörs utan att man skjuter på något")
+kontroll(skjut(hus, 5, 5, hus.nu, lista) == "ignorera" and len(lista) == antal and hus.ljud == "klick",
+         f"magasin: tomt efter {inst.MAGASIN_SKOTT} skott, inga skott räknas under bytet")
+kor_till(hus, tomt_vid + inst.OMLADDNING_S + 0.1)
+kontroll(hus.skott_kvar == inst.MAGASIN_SKOTT, "magasin: fullt av sig självt när man hunnit byta")
+skjut(hus, 5, 5, hus.nu, lista)
+x0, y0, x1, y1 = hus.ladda_om_ruta(B, H)
+skjut(hus, (x0 + x1) / 2, (y0 + y1) / 2, hus.nu, lista)
+kontroll(hus.laddar_till is not None, "magasin: skott på LADDA OM laddar om i förtid")
+kor_till(hus, hus.nu + inst.OMLADDNING_S + 0.1)
+kontroll(hus.skott_kvar == inst.MAGASIN_SKOTT and len(lista) == antal + 1, "magasin: då är det också fullt igen")
+
+dyn = DynamisktSkytte()
+dyn.starta(0.0)
+lista = []
+for bana in range(3):
+    while dyn.fas.typ != "skjut":
+        dyn.tick(dyn.nu + 0.02)
+    fas = dyn.fas
+    t = fas.start
+    for typ, mx, my, s in dyn.mal(bana, B, H):
+        # Papp: A-zonen i huvudet, som aldrig är skymd. Stål: skivan
+        for _ in range({"papp": 2, "stal": 1, "inte": 0}[typ]):
+            t += 0.5
+            dyn.skott_kvar = dyn.MAGASIN
+            skjut(dyn, mx, my - (0.42 if typ == "papp" else 0.32) * s, t, lista)
+    dyn.tick(t + 0.01)
+kontroll(dyn.lage == "klar" and all(p == 5 for *_, p in lista), "dynamiskt: A-zon och stål ger 5, banan slutar själv")
+kontroll(abs(dyn.resultat(lista) - 10.0) < 0.01, f"dynamiskt: poäng per sekund ({dyn.sammanfattning(lista).splitlines()[0]})")
+dyn = DynamisktSkytte()
+dyn.starta(0.0)
+while dyn.fas.typ != "skjut":
+    dyn.tick(dyn.nu + 0.02)
+_, mx, my, s = dyn.mal(0, B, H)[-1]
+kontroll(skjut(dyn, mx, my, dyn.nu, []) == -10, "dynamiskt: blå tavla ger −10")
+kor_till(dyn, 200.0)
+kontroll(dyn.slutresultat([])[0] < 0 and dyn.resultat([]) is None, "dynamiskt: missade mål ger avdrag")
+
+import ljud as ljudmodul   # noqa: E402
+import wave   # noqa: E402
+
+effekter = ljudmodul.Ljud()
+langder = []
+for namn in ("skott", "stal", "klick", "ladda"):
+    with wave.open(effekter.fil(namn)) as fil_:
+        langder.append(fil_.getnframes())
+effekter.stang()
+kontroll(all(langder), "ljudeffekterna skapas (de spelas inte upp här)")
+
 print("Målstorlek")
 from malen import Precisionstavla, malstorlek, satt_malstorlek   # noqa: E402
 
@@ -441,7 +522,8 @@ def spela_reaktion(antal):
 
 tavla.valj_mal(0)
 tavla.lagg_till_traff(*meny_uv, 0.0)
-skjut_ruta(tavla, meny.VS)
+skjut_ruta(tavla, meny.TAVLA)
+skjut_val(meny.VS, meny.tavla_rutor(B, H))
 skjut_val("Åsa", meny.skytt_rutor(tavla.vs_valbara(), B, H))
 kontroll("Åsa" not in tavla.vs_valbara() and tavla.vy == "vs_skytt", "man kan inte möta sig själv")
 skjut_val(meny.NY, meny.skytt_rutor(tavla.vs_valbara(), B, H))
@@ -486,6 +568,153 @@ def plat_resultat(antal, sek):
 kontroll(plat_resultat(5, 2.0) > plat_resultat(5, 3.0) > plat_resultat(4, 1.0) > plat_resultat(0, 1.0),
          "fallplåtar: snabbast vinner, men bara om alla plåtar är nere")
 
+print("Turnering och lag")
+
+
+def oppna_tavling(sort, namn):
+    """Går via menyn och väljer skyttar genom att skjuta."""
+    tavla.valj_mal(0)
+    tavla.lagg_till_traff(*meny_uv, 0.0)
+    skjut_ruta(tavla, meny.TAVLA)
+    skjut_val(sort, meny.tavla_rutor(B, H))
+    for n in namn:
+        skjut_val(n, meny.tavling_skytt_rutor(tavla.tavling_valbara(), B, H))
+
+
+def klar_med_val():
+    skjut_val(meny.KLAR, meny.tavling_skytt_rutor(tavla.tavling_valbara(), B, H))
+
+
+def kor_omgang(formaga):
+    """Kör en skytt i taget tills en tabell visas. Returnerar vilka som sköt och tavlornas platser."""
+    ordning, banor = [], set()
+    while tavla.vy is None:
+        namn = tavla.lista.skytt
+        ordning.append(namn)
+        banor.add(tuple(spela_reaktion(formaga[namn])))
+        tavla.rita()
+        skjut_start()
+        tavla.rita()
+    return ordning, banor
+
+
+def fortsatt(val=meny.FORTSATT):
+    skjut_val(val, meny.tavling_rutor(tavla.vs.avgjord, B, H))
+
+
+formaga = {"Ada": 9, "Bea": 7, "Cia": 5, "Dan": 3, "Eli": 1}
+for n in formaga:
+    tavla.lista.registrera(n)
+oppna_tavling(meny.TURNERING, ["Ada", "Bea"])
+klar_med_val()
+kontroll(tavla.vy == "tavling_skytt", "turnering: två skyttar är för få")
+for n in ("Cia", "Dan", "Eli", "Eli", "Eli"):   # ett skott till tar bort, ett tredje väljer igen
+    skjut_val(n, meny.tavling_skytt_rutor(tavla.tavling_valbara(), B, H))
+tavla.rita()
+klar_med_val()
+kontroll(tavla.vy == "vs_spel" and tavla.vs.skyttar == list(formaga), "turnering: skyttarna väljs med skott")
+skjut_val(REAKTION, meny.spel_rutor(maltavla.MED_TOPPLISTA, B, H))
+ordning, banor = kor_omgang(formaga)
+kontroll(ordning == list(formaga) and len(banor) == 1, "turnering: alla kör samma grundomgång")
+fortsatt()
+semi_1, _ = kor_omgang(formaga)
+fortsatt()
+semi_2, _ = kor_omgang(formaga)
+kontroll((semi_1, semi_2) == (["Dan", "Ada"], ["Cia", "Bea"]), "turnering: semifinaler 1 mot 4 och 2 mot 3")
+fortsatt()
+final, _ = kor_omgang({"Ada": 0, "Bea": 4})
+kontroll(final == ["Bea", "Ada"] and tavla.vs.avgjord and tavla.vs.vinnare(tavla.vs.final) == "Bea",
+         "turnering: semifinalvinnarna möts och finalen avgör")
+fortsatt(meny.RETUR)
+kontroll(tavla.vy is None and tavla.lista.skytt == "Bea" and not tavla.vs.avgjord,
+         "turnering: en gång till börjar om med nästa skytt")
+
+oppna_tavling(meny.TURNERING, ["Ada", "Bea", "Cia"])
+klar_med_val()
+skjut_val(REAKTION, meny.spel_rutor(maltavla.MED_TOPPLISTA, B, H))
+kor_omgang(formaga)
+fortsatt()
+final, _ = kor_omgang({"Ada": 0, "Bea": 0})
+kontroll(final == ["Bea", "Ada"] and tavla.vs.vinnare(tavla.vs.final) == "Ada",
+         "turnering: tre skyttar går direkt till final, och lika avgörs av grundomgången")
+
+oppna_tavling(meny.LAG, ["Ada", "Bea", "Cia"])
+klar_med_val()
+kontroll(tavla.vy == "tavling_skytt" and tavla.valda == [["Ada", "Cia"], ["Bea"]],
+         "lag: varannan i varje lag, och lagen måste vara lika stora")
+skjut_val("Dan", meny.tavling_skytt_rutor(tavla.tavling_valbara(), B, H))
+tavla.rita()
+klar_med_val()
+skjut_val(REAKTION, meny.spel_rutor(maltavla.MED_TOPPLISTA, B, H))
+ordning, banor = kor_omgang(formaga)
+kontroll(ordning == ["Ada", "Bea", "Cia", "Dan"] and len(banor) == 1, "lag: lagen skjuter växelvis, samma omgång")
+r = tavla.vs.resultat
+kontroll(tavla.vs.vinnare == 0 and tavla.vs.summa(0) == r["Ada"] + r["Cia"] and tavla.vs.stallning() == (1, 0),
+         "lag: poängen läggs ihop och bäst lag vinner")
+fortsatt(meny.RETUR)
+kontroll(tavla.lista.skytt == "Bea", "lag: i nästa match börjar det andra laget")
+skjut_start()
+tavla.nollstall()
+tavla.rita()
+fall = FallplatarVs()
+fall.starta(0.0)
+kontroll(fall.lag_varde([]) == fall.MAX_S and not fall.hogst_vinner, "lag: fallplåtar utan alla plåtar ger full tid")
+tavla.valj_mal(0)
+
+print("Statistik och träffanalys")
+from statistik import Statistik, analysera, skottider   # noqa: E402
+
+runt = [(-0.1, 0.0), (0.1, 0.0), (0.0, 0.1), (0.0, -0.1), (0.07, 0.07), (-0.07, -0.07)]
+kontroll(analysera(runt)["dragning"] == "", "skott runt mitten ger ingen dragning")
+kontroll(analysera([(x - 0.3, y + 0.25) for x, y in runt])["dragning"] == "lågt till vänster",
+         "samlade skott nere till vänster ger lågt till vänster")
+kontroll(analysera([(x + 0.3, y) for x, y in runt])["dragning"] == "till höger", "enbart höger ger till höger")
+kontroll(analysera([(-0.3, 0.3)] * 3)["dragning"] == "", "för få skott ger inget utlåtande")
+kontroll(abs(analysera([(0.2, 0.0)] * 5 + [(9, 9)])["avstand"] - 0.2) < 1e-9, "vilda bommar räknas inte med")
+slump_ok = sum(analysera(slump.normal(0, 0.3, (10, 2)).tolist())["dragning"] == "" for _ in range(400)) / 400
+kontroll(slump_ok > 0.92, f"rent slumpmässiga skott ger sällan falsk dragning ({1 - slump_ok:.0%} av omgångarna)")
+
+tavla.valj_mal(0)
+for i in range(6):
+    tavla.lagg_till_traff(0.5, 0.6 + 0.01 * (i % 2), 10.0 + i * 0.5)
+ax, ay, _ = meny.analys_knapp(B, H)
+tavla.lagg_till_traff(ax / B, ay / H, 20.0)
+kontroll(tavla.vy == "analys" and len(tavla.traffar) == 6, "skott på ANALYS öppnar analysen")
+kontroll(analysera(tavla.avvikelser)["dragning"] == "lågt", "analysen mäter mot tavlans mitt")
+kontroll(skottider(tavla.mal, tavla.tider)[1:] == [0.5] * 5, "tiden mellan skotten stämmer")
+skjut_val(meny.REPRIS, meny.analys_rutor(B, H))
+visade, t = [], 0.0
+while tavla.repris and t < 30:
+    if not visade or visade[-1] != tavla.repris:
+        visade.append(tavla.repris)
+    t += 0.04
+    tavla.tick(t)
+kontroll(visade == [1, 2, 3, 4, 5, 6] and 5 < t < 7, f"reprisen visar skotten i tur och ordning ({t:.1f} s)")
+skjut_val(meny.TILLBAKA, meny.analys_rutor(B, H))
+kontroll(tavla.vy is None and tavla.summa() > 0, "TILLBAKA behåller resultatet")
+
+tavla.satt_skytt("")
+fore = len(tavla.statistik.omgangar)
+spela_duell(4)
+omgang = tavla.senaste_omgang
+kontroll(len(tavla.statistik.omgangar) == fore + 1 and (omgang["skott"], omgang["varde"]) == (4, 40)
+         and omgang["reaktion"] is not None, "en avslutad omgång sparas i statistiken")
+tavla.satt_skytt("Bea")
+kontroll(omgang["skytt"] == "Bea", "väljer man skytt efteråt flyttas gästens omgång dit")
+tavla.lagg_till_traff(*meny_uv, 0.0)
+skjut_ruta(tavla, meny.SKYTT)
+skjut_val(meny.STATISTIK, meny.skytt_rutor(tavla.lista.skyttar, B, H, statistik=True))
+kontroll(tavla.vy == "statistik" and tavla.stat_nr == DUELL, "statistiken nås via MENY och Skytt")
+tavla.rita()
+skjut_val(meny.TILLBAKA, meny.topplista_rutor(B, H))
+kontroll(tavla.vy == "skytt", "TILLBAKA går tillbaka till skyttarna")
+with tempfile.TemporaryDirectory() as mapp:
+    fil = os.path.join(mapp, "statistik.json")
+    st = Statistik(fil)
+    st.lagg_till("Bea", ALLA_MAL[DUELL], [(0.5, 0.5, 10), (0.5, 0.5, 0)])
+    kontroll(Statistik(fil).omgangar == st.omgangar and st.omgangar[0]["traffar"] == 1, "statistiken sparas på disk")
+tavla.valj_mal(0)
+
 print("Topplistans fil")
 with tempfile.TemporaryDirectory() as mapp:
     fil = os.path.join(mapp, "topplista.json")
@@ -503,7 +732,7 @@ with tempfile.TemporaryDirectory() as mapp:
 
 print("Färger på duken")
 tavla.topp_nr = DUELL
-for vy in ("meny", "skytt", "namn", "topplista", "vs_skytt"):
+for vy in ("meny", "skytt", "namn", "topplista", "vs_skytt", "tavla", "statistik"):
     tavla.vy = vy
     tavla.rita()
 for nr, mal in enumerate(ALLA_MAL):   # rita alla mål i alla lägen, med ett skott då och då
@@ -517,6 +746,8 @@ for nr, mal in enumerate(ALLA_MAL):   # rita alla mål i alla lägen, med ett sk
             mal.tick(t)
             tavla.lagg_till_traff(0.5, 0.45, t)
             tavla.rita()
+    if tavla.traffar:
+        tavla.visa_vy("analys")
     tavla.nollstall()
 
 

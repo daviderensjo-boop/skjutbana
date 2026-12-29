@@ -89,6 +89,16 @@ def rita_traff(c, x, y, r, senaste):
                   outline=KONTUR, width=2 if senaste else 1)
 
 
+def avvikelse(x, y, cx, cy, radie):
+    """Hur långt från målets mitt skottet hamnade, i målradier (till träffanalysen)."""
+    return (x - cx) / radie, (y - cy) / radie
+
+
+def figur_avvikelse(x, y, cx, cy, skala):
+    """Som avvikelse(), räknat från figurens bröst."""
+    return avvikelse(x, y, cx, cy + 0.08 * skala, 0.26 * skala)
+
+
 def punkt_i_polygon(x, y, punkter):
     """True om (x, y) ligger inuti polygonen. Räknar hur många kanter en
     stråle åt höger korsar: udda antal = innanför."""
@@ -148,6 +158,9 @@ class Precisionstavla:
     def rita(self, c, bredd, hojd, traffar):
         rita_ringtavla(c, *self.geometri(bredd, hojd))
 
+    def sikte(self, x, y, bredd, hojd, tid=None):
+        return avvikelse(x, y, *self.geometri(bredd, hojd))
+
     def poang(self, x, y, bredd, hojd, traffar, tid=None):
         return berakna_poang(x, y, *self.geometri(bredd, hojd))
 
@@ -172,6 +185,9 @@ class Fyrtavlor:
     def rita(self, c, bredd, hojd, traffar):
         for cx, cy, radie in self.tavlor(bredd, hojd):
             rita_ringtavla(c, cx, cy, radie)
+
+    def sikte(self, x, y, bredd, hojd, tid=None):
+        return min((avvikelse(x, y, *t) for t in self.tavlor(bredd, hojd)), key=lambda a: math.hypot(*a))
 
     def poang(self, x, y, bredd, hojd, traffar, tid=None):
         # Skottet räknas mot den tavla det träffar (bäst poäng)
@@ -244,6 +260,9 @@ class Figurmal:
 
     def rita(self, c, bredd, hojd, traffar):
         rita_figur(c, *self.placering(bredd, hojd))
+
+    def sikte(self, x, y, bredd, hojd, tid=None):
+        return figur_avvikelse(x, y, *self.placering(bredd, hojd))
 
     def poang(self, x, y, bredd, hojd, traffar, tid=None):
         return figur_poang(x, y, *self.placering(bredd, hojd))

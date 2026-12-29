@@ -12,7 +12,7 @@ Två fönster öppnas:
 Tangenter (fungerar i båda fönstren):
     R    nollställ        K    kalibrera (tryck igen för att avbryta)
     M    byt mål          − / +  mindre / större mål
-    T    topplista        V    starta VS (två skyttar mot varandra)
+    T    topplista        V    VS, turnering och lag
     F11  helskärm         Esc  avbryt kalibrering / lämna helskärm
 
 Filer:
@@ -26,7 +26,11 @@ Filer:
     rorliga.py        rörliga mål (löpande tavla, tivoli, gatan)
     meny.py           menyn på duken: välj mål genom att skjuta
     topplista.py      sparar de bästa resultaten och skyttarnas namn
+    statistik.py      statistik per skytt och träffanalys
     vs.py             två skyttar mot varandra
+    tavling.py        turnering och lagtävling
+    realistiska.py    Rensa huset och Dynamiskt skytte (med magasin)
+    ljud.py           ljudeffekter
     utseende.py       färger, typsnitt och knappar i kontrollfönstret
 """
 
@@ -47,8 +51,11 @@ from kalibrering import HORN_NAMN, Kalibrering, ar_giltiga_horn
 from kamera import Kameratrad, forsta_bilden, oppna_kamera
 from malen import FASTA_MAL, malstorlek, satt_malstorlek
 from maltavla import ALLA_MAL, BAKGRUND, Maltavla
+from ljud import Ljud
 from ovningar import OVNINGAR
+from realistiska import REALISTISKA_MAL
 from rorliga import RORLIGA_MAL
+from statistik import Statistik
 from topplista import MAX_NAMN, Topplista
 import utseende as ui
 
@@ -57,6 +64,7 @@ KALIBRERINGSFIL = os.path.join(MAPP, inst.KALIBRERINGSFIL)
 SPARFIL = os.path.join(MAPP, "sparat.json")   # sådant som ändras i programmet, t.ex. målstorlek
 
 TOPPLISTAFIL = os.path.join(MAPP, "topplista.json")
+STATISTIKFIL = os.path.join(MAPP, "statistik.json")
 
 
 def las_sparat():
@@ -273,7 +281,8 @@ class Skjutbana:
         rutnat.columnconfigure((0, 1, 2), weight=1, uniform="mal")
         rad = 0
         for rubrik, grupp in (("Fasta mål", FASTA_MAL), ("Övningar", OVNINGAR),
-                              ("Rörliga mål", RORLIGA_MAL)):   # samma ordning som ALLA_MAL
+                              ("Rörliga mål", RORLIGA_MAL),
+                              ("Realistiska spel", REALISTISKA_MAL)):   # samma ordning som ALLA_MAL
             tk.Label(rutnat, text=rubrik, bg=ui.KORT, fg=ui.TEXT_SVAG, font=ui.typsnitt(9)).grid(
                 row=rad, column=0, columnspan=3, sticky="w", padx=2, pady=(6 if rad else 0, 0))
             rad += 1
@@ -302,7 +311,7 @@ class Skjutbana:
         ui.Knapp(rad, "Töm topplista …",
                  self.tom_topplista).grid(row=2, column=1, sticky="ew", padx=2, pady=2)
 
-        ui.Knapp(rad, "Starta VS – två skyttar mot varandra", self.borja_vs,
+        ui.Knapp(rad, "VS, turnering och lag", self.borja_vs,
                  tangent="V").grid(row=3, column=0, columnspan=2, sticky="ew", padx=2, pady=2)
 
         # Målstorlek: − 100 % +
@@ -317,7 +326,7 @@ class Skjutbana:
         ui.Hjalptext([self.storlek_text, minus, plus],
                      "Målstorlek (tangenterna − och +).\n\nGör målen mindre i ett kort rum, så "
                      "känns det som att skjuta på längre håll. Gäller alla mål och sparas till "
-                     "nästa gång. Byte av storlek nollställer och går inte att göra under en VS.")
+                     "nästa gång. Byte av storlek nollställer och går inte att göra under en tävling.")
         self.visa_storlek()
 
     def visa_storlek(self):
@@ -325,7 +334,7 @@ class Skjutbana:
 
     def andra_storlek(self, steg):
         if self.klickade_horn is not None or self.tavla.vs:
-            return   # inte under kalibrering, och i VS ska båda ha lika stora mål
+            return   # inte under kalibrering, och i en tävling ska alla ha lika stora mål
         fore = malstorlek()
         if satt_malstorlek(fore + steg) == fore:
             return
@@ -353,7 +362,8 @@ class Skjutbana:
 
         canvas = tk.Canvas(self.malfonster, bg=BAKGRUND, highlightthickness=0)
         canvas.pack(fill="both", expand=True)
-        self.tavla = Maltavla(canvas, Topplista(TOPPLISTAFIL))
+        self.tavla = Maltavla(canvas, Topplista(TOPPLISTAFIL),
+                              Ljud() if inst.LJUDEFFEKTER else None, Statistik(STATISTIKFIL))
         # Rita om när fönstret ändrar storlek (t.ex. vid helskärm)
         canvas.bind("<Configure>", lambda e: self.tavla.rita())
         if inst.MUSKLICK_SKJUTER:
@@ -541,7 +551,7 @@ class Skjutbana:
 
     def borja_vs(self):
         if self.klickade_horn is None and not self.tavla.pagar:
-            self.tavla.borja_vs()
+            self.tavla.visa_vy("tavla")
 
     def tom_topplista(self):
         """Tömmer listan som visas på duken, annars listan för det valda målet."""
@@ -641,6 +651,8 @@ class Skjutbana:
         if self.after_id is not None:
             self.rot.after_cancel(self.after_id)
         self.kameratrad.stoppa()
+        if self.tavla.ljud:
+            self.tavla.ljud.stang()
         self.rot.destroy()
 
 

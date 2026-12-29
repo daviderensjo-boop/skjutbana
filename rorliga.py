@@ -18,7 +18,7 @@ import random
 
 from installningar import FORDROJNING_MS
 from malen import (BAKGRUND, GISSLAN_STRAFF, malstorlek, SENASTE_TRAFF, SKUGGA, MALFARG, TEXT,
-                   TYPSNITT, YTA, berakna_poang, figur_poang, i_figur, rita_civil, rita_figur,
+                   TYPSNITT, YTA, avvikelse, berakna_poang, figur_poang, i_figur, rita_civil, rita_figur,
                    rita_ringtavla, rita_traff)
 from ovningar import INAKTIV, Fas, Ovning, summa
 
@@ -46,6 +46,7 @@ class LopandeTavla(Ovning):
                    "höger. Ett skott per passage. De fem första är långsamma, de fem sista snabba.")
     PASSAGER = [(4.0, "långsam")] * 5 + [(2.5, "snabb")] * 5   # (sekunder över skärmen, namn)
     PAUS_S = 3
+    mater_reaktion = False
     rorlig = True
 
     def bygg_faser(self):
@@ -97,6 +98,9 @@ class LopandeTavla(Ovning):
 
     def synliga_traffar(self, traffar):
         return []   # träffarna ritas på tavlan i rita_mal i stället
+
+    def sikte(self, x, y, bredd, hojd, tid=None):
+        return avvikelse(x, y, *self.position(self.aktuell, tid - FORDROJNING, bredd, hojd))
 
     def poang_i_fas(self, fas, x, y, bredd, hojd, tid):
         x0, y0, r = self.position(fas, tid - FORDROJNING, bredd, hojd)
@@ -163,6 +167,7 @@ class Tivoli(Ovning):
              (0.64, 0.085, 5.5, -1, 2, 4),
              (0.85, 0.06, 3.5, 1, 3, 2)]
     traffar_syns_s = 0.8
+    mater_reaktion = False
     rorlig = True
 
     def bygg_faser(self):
@@ -228,6 +233,7 @@ class Gatan(Ovning):
     ANTAL = 8
     PAUS_S = (1.0, 2.0)
     PELARE = [0.36, 0.64]   # pelarnas mitt, som andel av skärmens bredd
+    mater_reaktion = False
     rorlig = True
     traffar_syns_s = 1.0
 

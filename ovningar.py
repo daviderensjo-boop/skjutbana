@@ -24,7 +24,7 @@ import random
 from malen import Fallplatar as Platgeometri
 from malen import (GISSLAN_STRAFF, KNAPP_TEXT, malstorlek, SENASTE_TRAFF, START_FARG, TAVLA_LINJE,
                    MALFARG, TEXT, TEXT_SVAG, TYPSNITT, YTA,
-                   berakna_poang, figur_poang, gisslanscen_poang, i_figur, rita_civil, rita_figur,
+                   avvikelse, berakna_poang, figur_avvikelse, figur_poang, gisslanscen_poang, i_figur, rita_civil, rita_figur,
                    rita_gisslanscen, rita_ringtavla, rita_ruta)
 
 NEDRAKNING_S = 3
@@ -63,10 +63,12 @@ class Ovning:
     namn = "Övning"
     beskrivning = ""
     poangregler = ""
+    ljud = None               # ljudet för det senaste skottet, None = vanligt skott
     klar_text = "START"       # texten på knappen när övningen är klar (ändras i VS)
     har_nedrakning = True     # 3–2–1 före första fasen
     avsluta_vid_max = False   # True = momentet slutar så fort alla skott är skjutna
     traffar_syns_s = None     # None = träffarna syns; annars bara så här många sekunder
+    mater_reaktion = True     # False = tiden till första skottet säger inget om reaktionen
     rorlig = False            # True = målen rör sig: rita om varje gång under skjutfaserna
 
     def __init__(self):
@@ -318,6 +320,13 @@ class Ovning:
         p = summa(traffar)
         return (p,), f"{p} p".replace("-", "−")
 
+    # Till lagtävlingen: ett tal per skytt som läggs ihop för laget
+    def lag_varde(self, traffar):
+        return summa(traffar)
+
+    def lag_text(self, varde):
+        return f"{varde:.0f} p".replace("-", "−")
+
 
 # ----------------------------------------------------------------------
 # Fallplåtar: fäll fem plåtar på tid
@@ -370,6 +379,7 @@ class Fallplatar(Ovning):
         if i is None or i in fas.data["nere"]:
             return 0   # bom, eller plåten låg redan nere
         fas.data["nere"].add(i)
+        self.ljud = "stal"
         if len(fas.data["nere"]) == self.plat.ANTAL:
             fas.data["sluttid"] = max(0.0, tid - fas.start)
             fas.klar = True
@@ -402,6 +412,13 @@ class Fallplatar(Ovning):
         if sluttid is None:
             return (nere, 0.0), f"{nere} av {self.plat.ANTAL} plåtar"
         return (nere, -sluttid), self.resultat_text(sluttid)
+
+    def lag_varde(self, traffar):
+        tid = self.resultat(traffar)
+        return self.MAX_S if tid is None else tid   # full tid om inte alla plåtar föll
+
+    def lag_text(self, varde):
+        return self.resultat_text(varde)
 
 
 # ----------------------------------------------------------------------
@@ -440,6 +457,9 @@ class Duell(Ovning):
 
     def synliga_traffar(self, traffar):
         return range(len(traffar)) if self.framvand() else []
+
+    def sikte(self, x, y, bredd, hojd, tid=None):
+        return avvikelse(x, y, *self.tavla(bredd, hojd))
 
     def poang_i_fas(self, fas, x, y, bredd, hojd, tid):
         return berakna_poang(x, y, *self.tavla(bredd, hojd))
@@ -483,6 +503,9 @@ class Snabbserier(Ovning):
             return range(len(traffar))
         senaste = self.senaste_skjutfas()   # visa bara det senaste momentets träffar
         return [i for i, fas in enumerate(self.skott_faser) if fas is senaste]
+
+    def sikte(self, x, y, bredd, hojd, tid=None):
+        return avvikelse(x, y, *self.tavla(bredd, hojd))
 
     def poang_i_fas(self, fas, x, y, bredd, hojd, tid):
         return berakna_poang(x, y, *self.tavla(bredd, hojd))
@@ -539,6 +562,10 @@ class Faltstationer(Ovning):
             return []   # under förberedelsen syns nästa stations figurer, utan träffar
         senaste = self.senaste_skjutfas()
         return [i for i, fas in enumerate(self.skott_faser) if fas is senaste]
+
+    def sikte(self, x, y, bredd, hojd, tid=None):
+        figurer = self.figurer(self.aktuell.data["station"], bredd, hojd)
+        return min((figur_avvikelse(x, y, *f) for f in figurer), key=lambda a: math.hypot(*a))
 
     def poang_i_fas(self, fas, x, y, bredd, hojd, tid):
         bast, vilken = 0, None
@@ -708,6 +735,10 @@ class Reaktionsspel(Ovning):
             if p > 0:
                 c.create_text(u * bredd, v * hojd - r * 0.9, text=f"+{p}", fill=SENASTE_TRAFF,
                               font=(TYPSNITT, -int(r * 0.6), "bold"))
+
+    def sikte(self, x, y, bredd, hojd, tid=None):
+        d = self.aktuell.data
+        return avvikelse(x, y, d["u"] * bredd, d["v"] * hojd, self.radie(bredd, hojd))
 
     def poang_i_fas(self, fas, x, y, bredd, hojd, tid):
         if fas.data["traffad"]:

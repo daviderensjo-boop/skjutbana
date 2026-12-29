@@ -23,12 +23,17 @@ och skrivbord) och på Windows.
 | `rorliga.py` | Rörliga mål: löpande tavla, tivoli, gatan |
 | `meny.py` | Menyn på duken där du väljer mål genom att skjuta |
 | `topplista.py` | Sparar de bästa resultaten och skyttarnas namn |
+| `statistik.py` | Statistik per skytt och träffanalys |
 | `vs.py` | VS: två skyttar mot varandra |
+| `tavling.py` | Turnering och lagtävling |
+| `realistiska.py` | Realistiska spel med magasin: Rensa huset, Dynamiskt skytte |
+| `ljud.py` | Ljudeffekter |
 | `utseende.py` | Färger, typsnitt och knappar i kontrollfönstret |
 | `sjalvtest.py` | Testar allt utom kameran och fönstren |
 | `ikon.png`, `ikon.ico` | Programmets ikon (fönster, aktivitetsfält och skrivbordsgenväg) |
 | `kalibrering.json` | Skapas när du har kalibrerat |
 | `topplista.json` | Topplistan. Skapas efter första spelet |
+| `statistik.json` | Statistiken. Skapas efter första spelet |
 
 ## Installation
 
@@ -168,7 +173,7 @@ kameraupplösning, kameranummer med mera.
 | R | Nollställ (avbryter en övning och visar START igen) |
 | M | Byt till nästa mål |
 | T | Visa / dölj topplistan |
-| V | Starta VS |
+| V | VS, turnering och lag |
 | − / + | Mindre / större mål (10 % per tryck) |
 | K | Kalibrera (tryck igen för att avbryta) |
 | F11 | Helskärm för målfönstret av/på |
@@ -204,6 +209,16 @@ resultatet och en liten START-tavla nere till höger för en ny omgång.
 | Tivoli | Ankor på tre rader i olika fart, 40 sekunder. En träffad anka kommer tillbaka nästa varv. |
 | Gatan | Brottslingar (grå, med pistol) och civila (blå) går förbi bakom två pelare, ibland två på en gång. Skott i pelarna fastnar. |
 
+**Realistiska spel** har dessutom ett magasin med 6 skott. När det är tomt visas **BYT MAGASIN**:
+byt magasin i pistolen för hand. Efter 2 sekunder är det klart, vilket hörs på ljudet. Skott före
+det räknas inte. Vill du byta i förtid skjuter du på **LADDA OM** nere till vänster. Antalet skott
+och tiden ändrar du med `MAGASIN_SKOTT` och `OMLADDNING_S` i `installningar.py`.
+
+| Spel | Så går det till |
+|---|---|
+| Rensa huset | Fem rum. Personer dyker upp i dörrar, i fönster och bakom möbler. Skjut bara den som har pistol, inte den som har händerna uppe eller håller i en mobil. Målstorlek över 100 % påverkar inte det här spelet. |
+| Dynamiskt skytte | Tre banor med papptavlor (två träffar var), stålmål och blå tavlor som inte ska träffas. Väntan före pipet är slumpad. Fullt magasin inför varje bana, men det räcker inte till alla mål. |
+
 Projektorn och kameran ligger någon tiondel efter. Ett skott på ett rörligt mål räknas därför
 mot var målet syntes `FORDROJNING_MS` (100 ms) tidigare. Hamnar träffarna genomgående bakom
 målet: öka värdet i `installningar.py`. Hamnar de framför: minska.
@@ -222,6 +237,8 @@ START-skärmen.
 | Gisslansituation | Brottslingen 5 / 3 / 1 + fartbonus 0–5. Gisslan eller civil −10. |
 | Reaktionsspel | 1–10 efter hur snabbt du träffar |
 | Tivoli | Stor anka 1, mellanstor 2, liten 3 |
+| Rensa huset | Huvud och hjärta 5, bål 3, arm och ben 1, plus fartbonus 0–5. Civil −10 |
+| Dynamiskt skytte | A 5, C 3, D 1, stål 5, blå −10, saknad träff −10. Resultat: poäng per sekund |
 
 ### Topplista
 
@@ -233,15 +250,40 @@ Välj vem som skjuter med **MENY → Skytt**. Ett nytt namn skjuter du in boksta
 skriver i fältet *Skytt* i kontrollfönstret. Glömde du välja? Välj skytt innan du startar nästa
 omgång, så får det senaste resultatet rätt namn. Resultat med annan målstorlek än 100 % är märkta.
 
+### Träffanalys, repris och statistik
+
+Skjut på **ANALYS** till vänster på duken när du har skjutit klart (på fasta mål när som helst).
+
+- **Träffanalysen** lägger alla skott på samma tavla och visar medelträff, spridning och tider.
+  Efter minst fem skott säger den om du drar åt något håll, t.ex. *Du skjuter lågt till vänster*.
+  Det sägs bara när det är tydligare än vad slumpen ger. Analysen fungerar på ringtavlor och
+  figurmål. För övriga spel visas var på duken skotten hamnade.
+- **Repris** visar skotten ett i taget i samma takt som du sköt, med tiden mellan dem.
+- **Statistik** visar utvecklingen per skytt och spel: bästa, snitt, träffprocent, tid till första
+  skottet och en kurva över de 20 senaste omgångarna. Den nås också via **MENY → Skytt**. Fasta mål
+  har inget slut och sparas därför inte.
+
 ### VS: två skyttar mot varandra
 
-Skjut på **MENY → Starta VS**, välj två skyttar och sedan ett spel. Skyttarna kör samma spel i tur
+Skjut på **MENY → VS och tävling → VS**, välj två skyttar och sedan ett spel. Skyttarna kör samma spel i tur
 och ordning, så det räcker med en pistol. Skjut på **NÄSTA** när den första är klar och på
 **RESULTAT** när båda är klara. Båda får exakt samma omgång, även i spel med slump.
 
 Efter matchen kan ni skjuta på **Returmatch** (den andra börjar, ny slump), **Byt spel** eller
 **Avsluta**. Ställningen räknas tills ni avslutar. R kör om omgången för den som skjuter.
-Resultaten hamnar också på topplistan. Målstorleken går inte att ändra under en VS.
+Resultaten hamnar också på topplistan. Målstorleken går inte att ändra under en tävling.
+
+### Turnering och lag
+
+Välj **MENY → VS och tävling**. En pistol räcker, den går runt mellan skyttarna.
+
+- **Turnering**, 3–8 skyttar: skjut på namnen (ett skott till tar bort) och sedan på **Klar**. Alla
+  kör först samma grundomgång. De fyra bästa går till semifinal (1 mot 4 och 2 mot 3) och vinnarna
+  till final. Med tre skyttar går de två bästa direkt till final. Tabellen visas efter varje match.
+  Blir en match i slutspelet lika vinner den som var bäst i grundomgången.
+- **Lag**, 2 mot 2 upp till 4 mot 4: varannan skytt du väljer hamnar i lag 1 och varannan i lag 2.
+  Lagen skjuter växelvis och resultaten läggs ihop. I Fallplåtar läggs tiderna ihop och lägst
+  vinner. Fälls inte alla plåtar räknas 60 sekunder.
 
 ### Målstorlek
 
@@ -252,7 +294,7 @@ sparas i `sparat.json` och används nästa gång. Byte av storlek nollställer.
 
 Skott under pauser och nedräkningar räknas inte. Skott utöver det tillåtna antalet i ett
 moment ger 0. Tider, antal skott och antal tavlor ändrar du överst i varje klass i
-`ovningar.py`. Pipet stänger du av med `LJUDSIGNAL = False` i `installningar.py`.
+`ovningar.py`. Pipet stänger du av med `LJUDSIGNAL = False` i `installningar.py`, och skottljuden med `LJUDEFFEKTER = False`.
 
 ## Så fungerar detekteringen
 

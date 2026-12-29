@@ -34,6 +34,10 @@ MALSTORLEK = 1.0                  # målens storlek (1.0 = normal, 0.5 = halva).
                                   # sparat.json och används nästa gång
 MUSKLICK_SKJUTER = True           # klick med musen på måltavlan = simulerat skott (bra för test)
 LJUDSIGNAL = True                 # pip när ett moment börjar och när en övning är klar
+MAGASIN_SKOTT = 6                 # skott i magasinet i Rensa huset och Dynamiskt skytte
+OMLADDNING_S = 2.0                # så många sekunder har du på dig att byta magasin för hand.
+                                  # Skott under tiden räknas inte
+LJUDEFFEKTER = True               # skottljud, träff i stål, omladdning m.m.
 FORDROJNING_MS = 100              # rörliga mål: hur mycket projektorn + kameran ligger efter.
                                   # Träffar räknas mot var målet syntes så här långt före
                                   # skottet registrerades. Hamnar träffar på rörliga mål

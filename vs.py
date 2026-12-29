@@ -8,7 +8,18 @@ på samma ställen för båda. Vem som börjar växlar från match till match.
 import random
 
 
+def starta_med_fro(fro, mal, nu):
+    """Startar spelet med ett bestämt frö, så att alla med samma frö får samma omgång."""
+    random.seed(fro)
+    try:
+        mal.starta(nu)
+    finally:
+        random.seed()
+
+
 class VsMatch:
+    resultatvy = "vs_resultat"
+
     def __init__(self, skyttar):
         self.skyttar = list(skyttar)
         self.match_nr = -1
@@ -50,12 +61,25 @@ class VsMatch:
         return alla.count(0), alla.count(1)
 
     def starta(self, mal, nu):
-        """Startar spelet med matchens slump, så att båda får samma omgång."""
-        random.seed(self.fro)
-        try:
-            mal.starta(nu)
-        finally:
-            random.seed()
+        starta_med_fro(self.fro, mal, nu)
+
+    def registrera_mal(self, mal, traffar):
+        self.registrera(*mal.vs_resultat(traffar))
+
+    @property
+    def titel(self):
+        return "  mot  ".join(self.skyttar)
+
+    @property
+    def knapp(self):
+        return "RESULTAT" if self.avgjord else "NÄSTA"
+
+    def vidare(self):
+        """Lämnar över till nästa skytt (None), eller returnerar vyn med resultatet."""
+        if self.avgjord:
+            return self.resultatvy
+        self.tur = 1
+        return None
 
     def rubrik(self):
         text = f"VS  ·  Nu skjuter {self.namn}"
